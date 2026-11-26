@@ -69,7 +69,7 @@ class CacheUpdateController extends BaseController
             return $this->successResponse([
                 'last_trading_date' => $tradingDate,
                 'cached_at' => now()->toIso8601String(),
-                'status' => 'All caches updated (stocks, prices, stock TTM PE, indicators, signals, FIPI/LIPI, UIN settlement). Sector average PE is cached on-demand via GET /api/pe/sector/{sectorId}',
+                'status' => 'All caches updated (stocks, prices, stock TTM PE, indicators, signals, FIPI/LIPI, UIN settlement).',
             ], 'Cache updated successfully');
 
         } catch (\Exception $e) {
@@ -93,24 +93,10 @@ class CacheUpdateController extends BaseController
             }
 
             $date = $request->get('trading_date');
-
-            // Clear keys for the specific date
-            $keysToForget = [
-                "psx:sector_pe:*:{$date}",
-                "psx:stock_ttm_pe:*:{$date}",
-                "psx:stock_indicators:*:{$date}",
-                "psx:stock_signals:*:{$date}",
-                "psx:fipi_lipi_trading:{$date}",
-                "psx:fipi_lipi_market:{$date}",
-                "psx:uin_settlement:{$date}",
-            ];
-
-            foreach ($keysToForget as $key) {
-                CacheService::forget($key);
-            }
+            $forgotten = CacheService::forgetByDate($date);
 
             return $this->successResponse(
-                ['cleared_date' => $date],
+                ['cleared_date' => $date, 'keys_forgotten' => $forgotten],
                 'Daily cache cleared successfully'
             );
 

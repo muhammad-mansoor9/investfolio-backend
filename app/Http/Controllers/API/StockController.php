@@ -95,137 +95,6 @@ class StockController extends Controller
     }
 
     /**
-     * Search stocks by string (symbol or description)
-     *
-     * @param Request $request
-     * @return JsonResponse
-     */
-    public function searchStocks(Request $request): JsonResponse
-    {
-        try {
-            $validator = Validator::make($request->all(), [
-                'query' => 'required|string|min:1|max:255',
-                'limit' => 'sometimes|integer|min:1|max:100',
-                'sector' => 'sometimes|string|max:255'
-            ]);
-
-            if ($validator->fails()) {
-                return $this->validationErrorResponse($validator->errors());
-            }
-
-            $searchQuery = trim($request->get('query'));
-            $limit = $request->get('limit', 20);
-            $searchQueryEscaped = strtoupper(addslashes($searchQuery));
-
-            // Build the search query
-            $query = DB::table('stocks as s')
-                ->leftJoin('sectors as sec', 's.sector_id', '=', 'sec.id')
-                ->leftJoin('exchange_markets as em', 's.exchange_id', '=', 'em.id')
-                ->leftJoin('stock_prices as sp', function ($join) {
-                    $join->on('s.id', '=', 'sp.stock_id')
-                        ->whereRaw('sp.date = (SELECT MAX(date) FROM stock_prices WHERE stock_id = s.id)');
-                })
-                ->select([
-                    's.id',
-                    's.symbol',
-                    's.description',
-                    's.is_shariah',
-                    's.is_active',
-                    's.market_cap',
-                    's.total_shares_outstanding',
-                    's.free_float',
-                    's.face_value',
-                    DB::raw('ROUND(((s.free_float::numeric / s.total_shares_outstanding::numeric) * 100), 2) AS free_float_percentage'),
-                    'sec.id as sector_id',
-                    'sec.name as sector_name',
-                    'em.id as exchange_id',
-                    'em.name as exchange_name',
-                    'sp.id as latest_price_id',
-                    'sp.price as latest_price',
-                    'sp.open as latest_open',
-                    'sp.high as latest_high',
-                    'sp.low as latest_low',
-                    'sp.close as latest_close',
-                    'sp.volume as latest_volume',
-                    'sp.change as latest_change',
-                    'sp.date as latest_price_date',
-                    DB::raw("
-                    CASE
-                        WHEN UPPER(s.symbol) = '{$searchQueryEscaped}' THEN 100
-                        WHEN UPPER(s.symbol) LIKE '{$searchQueryEscaped}%' THEN 90
-                        WHEN UPPER(s.description) LIKE '{$searchQueryEscaped}%' THEN 80
-                        WHEN UPPER(s.description) LIKE '%{$searchQueryEscaped}%' THEN 70
-                        ELSE 60
-                    END as relevance_score
-                ")
-                ])
-                ->where('s.is_active', true)
-                ->where('s.market_cap', '>', 0)
-                ->where(function ($q) use ($searchQuery) {
-                    $q->where('s.symbol', 'ILIKE', '%' . $searchQuery . '%')
-                        ->orWhere('s.description', 'ILIKE', '%' . $searchQuery . '%');
-                })
-                ->orderByRaw('relevance_score DESC, s.market_cap DESC NULLS LAST')
-                ->limit($limit);
-
-            if ($request->has('sector')) {
-                $query->where('sec.name', 'ILIKE', '%' . $request->get('sector') . '%');
-            }
-
-            $stocks = $query->get();
-
-            // Remove relevance_score from results
-            $stocks = $stocks->map(function ($stock) {
-                unset($stock->relevance_score);
-                return $stock;
-            });
-
-            // Structure stocks response consistently
-            $structuredStocks = $stocks->map(function ($stock) {
-                return [
-                    'id' => $stock->id,
-                    'symbol' => $stock->symbol,
-                    'description' => $stock->description,
-                    'is_shariah' => $stock->is_shariah,
-                    'is_active' => $stock->is_active,
-                    'market_cap' => $stock->market_cap,
-                    'total_shares_outstanding' => $stock->total_shares_outstanding,
-                    'free_float' => $stock->free_float,
-                    'free_float_percentage' => $stock->free_float_percentage,
-                    'face_value' => $stock->face_value,
-                    'sector' => $stock->sector_id ? [
-                        'id' => $stock->sector_id,
-                        'name' => $stock->sector_name
-                    ] : null,
-                    'exchange' => $stock->exchange_id ? [
-                        'id' => $stock->exchange_id,
-                        'name' => $stock->exchange_name
-                    ] : null,
-                    'latest_price' => $stock->latest_price_id ? [
-                        'price' => $stock->latest_price,
-                        'open' => $stock->latest_open,
-                        'high' => $stock->latest_high,
-                        'low' => $stock->latest_low,
-                        'close' => $stock->latest_close,
-                        'volume' => $stock->latest_volume,
-                        'change' => $stock->latest_change,
-                        'date' => $stock->latest_price_date
-                    ] : null
-                ];
-            });
-
-            return $this->successResponse([
-                'stocks' => $structuredStocks,
-                'search_query' => $searchQuery,
-                'total_results' => $structuredStocks->count()
-            ], 'Stocks search completed successfully');
-
-        } catch (\Exception $e) {
-            return $this->serverErrorResponse('An error occurred while searching stocks', $e);
-        }
-    }
-
-    /**
      * Get detailed stock information including sector, indices, and latest price
      *
      * @param Request $request
@@ -417,7 +286,6 @@ class StockController extends Controller
             $indexId = $request->get('index_id');
             $investfolioLiquidShariah = $request->boolean('investfolio_liquid_shariah', false);
 
-
             $query = DB::table('stocks as s')
                 ->leftJoin('sectors as sec', 's.sector_id', '=', 'sec.id')
                 ->leftJoin('stock_prices as sp', function ($join) {
@@ -535,7 +403,6 @@ class StockController extends Controller
 
             $shariahOnly = $request->boolean('shariah_only', false);
             $investfolioLiquidShariah = $request->boolean('investfolio_liquid_shariah', false);
-
 
             // Support legacy `date` param and new `start_date`/`end_date` params
             $rawEnd   = $request->get('end_date')   ?? $request->get('date');

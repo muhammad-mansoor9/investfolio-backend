@@ -59,7 +59,7 @@ class McpOAuthController extends BaseController
         }
 
         $client = McpOauthClient::create([
-            'name' => $data['client_name'] ?? 'MCP Client',
+            'name' => $this->cleanClientName($data['client_name'] ?? null),
             'redirect_uris' => $data['redirect_uris'],
         ]);
 
@@ -74,16 +74,26 @@ class McpOAuthController extends BaseController
         ], 201);
     }
 
-    public function showClient(string $id): JsonResponse
+    // The authorize screen only ever navigates to a URL returned here or by approve(): the redirect_uri in its own
+    // query string is attacker-controlled until it matches one the client registered.
+    public function showClient(Request $request, string $id): JsonResponse
     {
         $client = Str::isUuid($id) ? McpOauthClient::find($id) : null;
         if (!$client) {
             return $this->notFoundResponse('Unknown client.');
         }
 
+        $redirectUri = $request->query('redirect_uri');
+        $state = $request->query('state');
+        $allowed = is_string($redirectUri) && $client->allowsRedirect($redirectUri);
+
         return $this->sendResponse([
             'id' => $client->id,
             'name' => $client->name,
+            'redirect_uri_allowed' => $allowed,
+            'deny_redirect' => $allowed
+                ? $this->redirectWithQuery($redirectUri, ['error' => 'access_denied', 'state' => is_string($state) ? $state : null])
+                : null,
         ], 'Client retrieved');
     }
 
@@ -104,7 +114,7 @@ class McpOAuthController extends BaseController
         if (!$client) {
             return $this->sendError('Unknown client.', [], 400);
         }
-        if (!in_array($data['redirect_uri'], $client->redirect_uris ?? [], true)) {
+        if (!$client->allowsRedirect($data['redirect_uri'])) {
             return $this->sendError('redirect_uri is not registered for this client.', [], 400);
         }
 
@@ -117,16 +127,25 @@ class McpOAuthController extends BaseController
             'code_challenge' => $data['code_challenge'],
         ], now()->addMinutes(self::CODE_TTL_MINUTES));
 
-        $query = http_build_query(array_filter([
-            'code' => $code,
-            'state' => $data['state'] ?? null,
-        ], fn ($v) => $v !== null));
-
-        $separator = str_contains($data['redirect_uri'], '?') ? '&' : '?';
-
         return $this->sendResponse([
-            'redirect' => $data['redirect_uri'] . $separator . $query,
+            'redirect' => $this->redirectWithQuery($data['redirect_uri'], ['code' => $code, 'state' => $data['state'] ?? null]),
         ], 'Authorization granted');
+    }
+
+    // Self-declared and unverified: shown on the consent screen, so keep it short and plain.
+    private function cleanClientName(?string $name): string
+    {
+        $clean = trim(preg_replace('/\s+/u', ' ', preg_replace("/[^\pL\pN .,_'()&+:\/-]/u", '', (string) $name)));
+
+        return $clean === '' ? 'MCP Client' : Str::limit($clean, 60, '');
+    }
+
+    private function redirectWithQuery(string $uri, array $params): string
+    {
+        $query = http_build_query(array_filter($params, fn ($v) => $v !== null));
+        $separator = str_contains($uri, '?') ? '&' : '?';
+
+        return $uri . $separator . $query;
     }
 
     public function token(Request $request, McpTokenService $tokens): JsonResponse
@@ -150,10 +169,11 @@ class McpOAuthController extends BaseController
         if (!$grant) {
             return $this->oauthError('invalid_grant', 'Authorization code is invalid or expired.');
         }
-        if ($request->filled('client_id') && $request->input('client_id') !== $grant['client_id']) {
+        // RFC 6749 §4.1.3: a public client must identify itself and repeat the redirect_uri of the authorization request.
+        if ($request->input('client_id') !== $grant['client_id']) {
             return $this->oauthError('invalid_grant', 'client_id does not match the authorization code.');
         }
-        if ($request->filled('redirect_uri') && $request->input('redirect_uri') !== $grant['redirect_uri']) {
+        if ($request->input('redirect_uri') !== $grant['redirect_uri']) {
             return $this->oauthError('invalid_grant', 'redirect_uri does not match the authorization request.');
         }
 
@@ -180,7 +200,10 @@ class McpOAuthController extends BaseController
         }
 
         $clientId = $request->input('client_id');
-        $issued = $tokens->refresh($refreshToken, is_string($clientId) && Str::isUuid($clientId) ? $clientId : null);
+        if ($clientId !== null && !(is_string($clientId) && Str::isUuid($clientId))) {
+            return $this->oauthError('invalid_client', 'Unknown client_id.');
+        }
+        $issued = $tokens->refresh($refreshToken, $clientId);
         if ($issued === null) {
             return $this->oauthError('invalid_grant', 'Refresh token is invalid, expired or revoked. Reconnect to continue.');
         }

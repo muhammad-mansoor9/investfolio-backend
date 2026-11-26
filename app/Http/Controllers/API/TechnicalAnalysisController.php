@@ -242,7 +242,9 @@ WITH base_data AS (
     {
         $conditions = [];
 
-        foreach ($filters as $i => $filter) {
+        // Placeholder names are built from $i: re-index so a JSON object's keys never reach the SQL.
+        foreach (array_values($filters) as $i => $filter) {
+            if (!is_array($filter)) continue;
             $indicator = $filter['indicator'] ?? '';
             $tfInput   = strtoupper($filter['timeframe'] ?? '1D');  // e.g., '1D'
 

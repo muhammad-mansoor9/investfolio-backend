@@ -18,7 +18,7 @@ use Illuminate\Support\Str;
  * A plan includes a feature when a subscription_plan_features row links them; usage_limit NULL is
  * unlimited. track_usage features are counted per calendar month (UTC); analyst_targets is limited
  * by the number of ACTIVE targets the user currently has. A paused subscription is entitled to the
- * default plan's features until it resumes.
+ * default plan's features until it resumes, and so is one whose period plus grace ended without a renewal.
  */
 class EntitlementService
 {
@@ -59,9 +59,11 @@ class EntitlementService
         if ($feature === null) {
             $catalog = SubscriptionFeature::where('feature_key', $key)->first();
             $name = $catalog?->name ?? Str::headline($key);
-            $message = $subscription->isPaused()
-                ? "{$name} is unavailable while your {$subscription->plan->name} subscription is paused."
-                : "{$name} isn't included in the {$plan->name} plan.";
+            $message = match (true) {
+                $subscription->isPaused() => "{$name} is unavailable while your {$subscription->plan->name} subscription is paused.",
+                $subscription->hasLapsed() => "{$name} is unavailable until your {$subscription->plan->name} subscription renews.",
+                default => "{$name} isn't included in the {$plan->name} plan.",
+            };
             throw new FeatureGateException($message, 'feature_locked', $key);
         }
 
@@ -111,7 +113,7 @@ class EntitlementService
 
     private function effectivePlan(UserSubscription $subscription): SubscriptionPlan
     {
-        return $subscription->isPaused() ? SubscriptionPlan::default()->load('features') : $subscription->plan;
+        return $subscription->isPaused() || $subscription->hasLapsed() ? SubscriptionPlan::default()->load('features') : $subscription->plan;
     }
 
     private function pivotLimit(SubscriptionFeature $feature): ?int

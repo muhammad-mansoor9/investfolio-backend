@@ -9,6 +9,7 @@ use App\Http\Controllers\API\FIPILIPITradingController;
 use App\Http\Controllers\API\IndexController;
 use App\Http\Controllers\API\RecentEarningsController;
 use App\Http\Controllers\API\SectorController;
+use App\Http\Controllers\API\SectorFundamentalsController;
 use App\Http\Controllers\API\StockController;
 use App\Http\Controllers\API\StocksMomentumController;
 use App\Http\Controllers\API\UinSettlementController;
@@ -31,6 +32,24 @@ class McpToolService
     private const JOURNAL_TAGS = ['type' => 'array', 'items' => ['type' => 'string'], 'maxItems' => JournalService::MAX_TAGS, 'description' => 'Tags, usually PSX stock or index symbols (e.g. OGDC, KSE100) plus free-form labels (e.g. FOMO). Stored uppercase.'];
 
     private const INDICATOR_TIMEFRAMES = ['1D' => ['1D', 'daily'], '1W' => ['1W', 'weekly'], '1M' => ['1M', 'monthly']];
+
+    private const KNOWLEDGE_SCOPES = ['psx', 'market', 'commodity', 'sector', 'company'];
+
+    // Mirrors COMMODITIES in psx-knowledge-bot/pipeline.py
+    private const KNOWLEDGE_COMMODITIES = ['gold', 'silver', 'platinum', 'copper', 'aluminium', 'crude_oil', 'natural_gas', 'lng', 'coal', 'iron_ore', 'steel', 'cotton', 'wheat', 'sugar', 'palm_oil', 'urea'];
+
+    private const KNOWLEDGE_TOPICS = ['characteristics', 'business_model', 'revenue_driver', 'cost_driver', 'demand_driver', 'supply_chain', 'competition', 'financing', 'macro', 'geopolitics', 'commodity', 'regulation', 'risk', 'valuation', 'technical', 'concept'];
+
+    private const KNOWLEDGE_TOPIC = ['type' => 'string', 'enum' => self::KNOWLEDGE_TOPICS, 'description' => 'characteristics (cyclical, capital intensive…), business_model (what it sells, products, how it earns), revenue_driver, cost_driver, demand_driver, supply_chain (inputs, suppliers, customers, logistics), competition (structural edges vs peers, entry barriers), financing (debt, interest rates), macro (rates, PKR, inflation, fiscal policy), geopolitics, commodity (how a commodity price reaches companies), regulation, risk, valuation, technical (chart and trading concepts), concept'];
+
+    private const SECTOR_DATA_MONTHS = 13;
+
+    private const PKT_FISCAL_YEAR_START_MONTH = 7;
+
+    private const SOURCE_MAX_CHARS = 50000;
+
+    // Matches the bot's RESEARCH_MAX_AGE_DAYS, so research the nightly cleanup has not yet removed is still hidden.
+    private const RESEARCH_MAX_AGE_DAYS = 120;
 
     public function __construct(private JournalService $journal)
     {
@@ -62,6 +81,7 @@ class McpToolService
             'get_index_constituents' => 'getIndexConstituents',
             'get_financial_statements' => 'getFinancialStatements',
             'get_earnings_growth' => 'getEarningsGrowth',
+            'get_sector_fundamentals' => 'getSectorFundamentals',
             'get_price_history' => 'getPriceHistory',
             'get_indicators' => 'getIndicators',
             'get_signals' => 'getSignals',
@@ -74,12 +94,32 @@ class McpToolService
             'delete_journal_entry' => 'deleteJournalEntry',
             'list_journal_tags' => 'listJournalTags',
             'list_journal_insights' => 'listJournalInsights',
+            'get_learning_and_research' => 'getLearningAndResearch',
+            'get_sector_learning' => 'getSectorKnowledge',
+            'get_company_learning' => 'getCompanyKnowledge',
+            'search_learning' => 'searchKnowledge',
+            'get_research' => 'getResearchOutlooks',
+            'get_source_text' => 'getKnowledgeSource',
         ];
     }
 
     public function definitions(): array
     {
         return [
+            [
+                'name' => 'get_learning_and_research',
+                'description' => 'START HERE: call this for every question about PSX stocks, sectors, the market, Pakistan\'s economy, interest rates, the rupee, geopolitics or commodities (gold, silver, oil…), alongside the price and financial tools. Returns the user\'s own LEARNING (timeless rules on how a company, sector, the economy or a commodity market works, curated from expert talks, videos, notes and books) and RESEARCH (dated broker expectations and talk statements from the last ' . self::RESEARCH_MAX_AGE_DAYS . ' days). Pass symbol, sector, commodity and/or query (keywords for the theme, e.g. "interest rate cut", "Hormuz", "coal prices"); market-wide research (rates, PKR, inflation, commodities, KSE-100) is always included. Base the reasoning on the learning, cite notes by source title, give each research item with its date and age, and name what is missing as a knowledge gap. Drill down with get_company_learning, get_sector_learning, search_learning, get_research and get_source_text.',
+                'annotations' => ['readOnlyHint' => true, 'openWorldHint' => false],
+                'inputSchema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'symbol' => ['type' => 'string', 'description' => 'PSX ticker symbol, e.g. LUCK; returns company and sector learning and research'],
+                        'sector' => ['type' => 'string', 'description' => 'Sector name or UUID (ignored when symbol is given)'],
+                        'commodity' => ['type' => 'string', 'enum' => self::KNOWLEDGE_COMMODITIES, 'description' => 'Commodity market learning and research'],
+                        'query' => ['type' => 'string', 'description' => 'Keywords for the theme of the question, searched across all learning'],
+                    ],
+                ],
+            ],
             [
                 'name' => 'list_stocks',
                 'description' => 'List PSX stocks with symbol, company name, sector, shariah flag and market cap. Use search to find a company by name or symbol substring.',
@@ -164,6 +204,22 @@ class McpToolService
                         'sector' => ['type' => 'string', 'description' => 'Case-insensitive sector name substring'],
                         'sort_by' => ['type' => 'string', 'enum' => self::EARNINGS_SORT_FIELDS, 'default' => 'latest_period', 'description' => 'Sorted descending; nulls last'],
                         'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 200, 'default' => 50],
+                    ],
+                ],
+            ],
+            [
+                'name' => 'get_sector_fundamentals',
+                'description' => 'Monthly industry data for a sector: production, sales, dispatches, offtake and similar volumes (e.g. cement dispatches, petroleum product sales, car sales, urea/DAP offtake), split by dimensions such as company, product, region or plant; the dimension keys differ per sector. Call without sector to list the sectors that have data. With sector it returns the available dimensions and values, then the matching series rows: values for the latest months plus, per row, the latest month with MoM %, YoY % (same month last year) and fiscal-year-to-date (July-June) vs the same months last year. A dimension value of TOTAL is the sum across that dimension (company TOTAL = the industry). This is reported volume data, the earliest hard evidence of how a quarter is going before results.',
+                'annotations' => ['readOnlyHint' => true, 'openWorldHint' => false],
+                'inputSchema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'sector' => ['type' => 'string', 'description' => 'Sector name (case-insensitive, substring ok) or sector UUID. Omit to list sectors with data.'],
+                        'filters' => ['type' => 'object', 'additionalProperties' => ['type' => 'string'], 'description' => 'Dimension key → value, keys and values from the dimensions list, e.g. {"company": "LUCK", "region": "North"}'],
+                        'start_month' => ['type' => 'string', 'description' => 'Mon-YY, e.g. Jul-25. Defaults to the latest months'],
+                        'end_month' => ['type' => 'string', 'description' => 'Mon-YY'],
+                        'months' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 60, 'default' => self::SECTOR_DATA_MONTHS, 'description' => 'How many latest periods of values to return when start_month is not given'],
+                        'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 300, 'default' => 50, 'description' => 'Rows, largest latest value first'],
                     ],
                 ],
             ],
@@ -325,6 +381,81 @@ class McpToolService
                     ],
                 ],
             ],
+            [
+                'name' => 'get_sector_learning',
+                'description' => 'LEARNING on how a PSX sector works, curated by the user from expert talks, videos and notes: characteristics, business model, revenue/cost/demand drivers, debt and interest-rate sensitivity, macro factors, regulation, risks and valuation, grouped by topic. Notes are general cause-and-effect rules that cite their source; they never state current levels (debt, margins, ratios). Apply them to current numbers from the financial tools. Also lists companies in the sector that have their own notes, plus the sector\'s research from the last ' . self::RESEARCH_MAX_AGE_DAYS . ' days. Use it for any sector question.',
+                'annotations' => ['readOnlyHint' => true, 'openWorldHint' => false],
+                'inputSchema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'sector' => ['type' => 'string', 'description' => 'Sector name (case-insensitive, substring ok) or sector UUID'],
+                        'topic' => self::KNOWLEDGE_TOPIC,
+                        'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 300, 'default' => 100],
+                    ],
+                    'required' => ['sector'],
+                ],
+            ],
+            [
+                'name' => 'get_company_learning',
+                'description' => "LEARNING on how one PSX company's business is structured (what it sells, its inputs, how it earns, what it depends on, risks), grouped by topic, plus its sector's learning for context and the company's research from the last " . self::RESEARCH_MAX_AGE_DAYS . " days. Use it for any question about a stock. Notes cite their source and never state current levels such as debt, margins or ratios; get those from get_financial_statements.",
+                'annotations' => ['readOnlyHint' => true, 'openWorldHint' => false],
+                'inputSchema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'symbol' => ['type' => 'string', 'description' => 'PSX ticker symbol, e.g. LUCK'],
+                        'topic' => self::KNOWLEDGE_TOPIC,
+                        'include_sector' => ['type' => 'boolean', 'default' => true, 'description' => "Also return the company's sector-level notes"],
+                    ],
+                    'required' => ['symbol'],
+                ],
+            ],
+            [
+                'name' => 'search_learning',
+                'description' => 'Search all LEARNING notes (how PSX works, investing and trading concepts, how the economy, policy, geopolitics and commodity prices reach companies, how commodity markets such as gold, silver and oil work, sector and company dynamics) by keywords, e.g. "interest rates", "coal prices margins", "circular debt", "Hormuz". Combine with filters, or call with filters only to list the latest notes (e.g. scope=psx for how the exchange works, scope=market with topic=commodity for commodity transmission, scope=commodity with commodity=gold for how the gold market itself works). Ranked by relevance.',
+                'annotations' => ['readOnlyHint' => true, 'openWorldHint' => false],
+                'inputSchema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'query' => ['type' => 'string', 'description' => 'Keywords (English); supports "quoted phrases", OR and -exclusions'],
+                        'scope' => ['type' => 'string', 'enum' => self::KNOWLEDGE_SCOPES, 'description' => 'psx = how the exchange works; market = economy, policy, geopolitics, how commodity prices reach Pakistan, and general investing/trading knowledge; commodity = how a commodity market itself works as an asset (what moves gold, silver, oil prices, how to trade them); sector; company'],
+                        'commodity' => ['type' => 'string', 'enum' => self::KNOWLEDGE_COMMODITIES, 'description' => 'Notes about this commodity market (scope commodity)'],
+                        'sector' => ['type' => 'string', 'description' => 'Sector name or UUID'],
+                        'symbol' => ['type' => 'string', 'description' => 'PSX ticker symbol'],
+                        'topic' => self::KNOWLEDGE_TOPIC,
+                        'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 100, 'default' => 20],
+                    ],
+                ],
+            ],
+            [
+                'name' => 'get_research',
+                'description' => 'RESEARCH: time-sensitive views from the last ' . self::RESEARCH_MAX_AGE_DAYS . ' days, newest first. Use it whenever expectations, targets or the current situation of a stock, sector, the economy or a commodity matter. (1) Broker/analyst EXPECTATIONS for upcoming results: earnings, margin and revenue direction (up/down/flat vs the comparable period), expected EPS, target price, rating and reasoning. (2) Current-state statements from expert talks (broker_name "Talk / recording"), e.g. a company\'s relative debt or margin position, valid as of report_date. Neither is a reported result (use get_financial_statements / get_earnings_growth for actuals). A company\'s entries are removed once it announces results after the report date. Every entry has report_date (when the report was published, or when the talk was received), received_at (PKT timestamp it was added) and age_days; always say how recent each item is and prefer newer ones when they conflict. Each entry has level company, sector or market; market entries are economy- and market-wide views (policy rate path, inflation, PKR, IMF/budget, commodity prices, geopolitical scenarios, KSE-100 targets) and expire by age. Filter by symbol, sector, market and since; without filters returns the latest of every level, so "what news do we have on X recently" = symbol + since.',
+                'annotations' => ['readOnlyHint' => true, 'openWorldHint' => false],
+                'inputSchema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'symbol' => ['type' => 'string', 'description' => 'PSX ticker symbol'],
+                        'sector' => ['type' => 'string', 'description' => 'Sector name or UUID; returns sector-level and company outlooks in the sector'],
+                        'market' => ['type' => 'boolean', 'description' => 'true = only market-wide outlooks (economy, rates, PKR, commodities, KSE-100)'],
+                        'commodity' => ['type' => 'string', 'enum' => self::KNOWLEDGE_COMMODITIES, 'description' => 'Only outlooks and dated statements about this commodity\'s price or market'],
+                        'since' => ['type' => 'string', 'description' => 'YYYY-MM-DD; only research with report_date on or after this day'],
+                        'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 200, 'default' => 50],
+                    ],
+                ],
+            ],
+            [
+                'name' => 'get_source_text',
+                'description' => 'The original source behind a learning note or research item (by its source_id): a talk or video transcript, typed notes, an article, a screenshot\'s text or a research report, with title, summary and the full text in pages. Use it to verify what was actually said or to read more context.',
+                'annotations' => ['readOnlyHint' => true, 'openWorldHint' => false],
+                'inputSchema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'source_id' => ['type' => 'integer', 'description' => 'source_id from a learning note or research item'],
+                        'offset' => ['type' => 'integer', 'minimum' => 0, 'default' => 0, 'description' => 'Character offset into the text'],
+                        'max_chars' => ['type' => 'integer', 'minimum' => 1000, 'maximum' => self::SOURCE_MAX_CHARS, 'default' => 20000],
+                    ],
+                    'required' => ['source_id'],
+                ],
+            ],
         ];
     }
 
@@ -425,6 +556,156 @@ class McpToolService
             'sorted_by' => $sortBy,
             'data' => array_slice($rows, 0, $limit),
         ];
+    }
+
+    private function getSectorFundamentals(array $args): array
+    {
+        if (empty($args['sector'])) {
+            $sectors = DB::table('sector_data_points as p')
+                ->join('sectors as s', 's.id', '=', 'p.sector_id')
+                ->groupBy('s.id', 's.name')
+                ->orderBy('s.name')
+                ->get(['s.id', 's.name', DB::raw('count(*) as data_points')]);
+
+            return ['sectors_with_data' => $sectors->all()];
+        }
+
+        $sectorId = $this->resolveSectorId($this->requireString($args, 'sector'));
+        $filters = $args['filters'] ?? [];
+        if (!is_array($filters) || array_filter($filters, fn ($v, $k) => !is_string($k) || !is_string($v), ARRAY_FILTER_USE_BOTH)) {
+            throw new McpToolException('filters must be an object of dimension → value strings');
+        }
+        $start = $this->sectorMonthArg($args, 'start_month');
+        $end = $this->sectorMonthArg($args, 'end_month');
+
+        $controller = app(SectorFundamentalsController::class);
+        $parameters = $this->unwrap($controller->getParameters($sectorId))['parameters'] ?? [];
+        $dimensions = [];
+        foreach ($parameters as $parameter) {
+            $dimensions[$parameter['api_param_name']] = array_values(array_filter(
+                array_column($parameter['values'], 'api_value'),
+                fn ($v) => $v !== 'all'
+            ));
+        }
+        if ($unknown = array_diff(array_map('strtolower', array_keys($filters)), array_keys($dimensions))) {
+            throw new McpToolException('Unknown dimension(s): ' . implode(', ', $unknown) . '. Available: ' . implode(', ', array_keys($dimensions)));
+        }
+
+        // Full history is read so MoM/YoY/FYTD stay available when the returned window is short.
+        $data = $this->unwrap($controller->getData($this->request(['filters' => $filters, 'include_totals' => 1]), $sectorId));
+
+        $labels = $data['periods'] ?? [];
+        if ($start !== null || $end !== null) {
+            $window = array_values(array_filter($labels, function ($label) use ($start, $end) {
+                $index = $this->sectorMonthIndex($label);
+
+                return $index !== null && ($start === null || $index >= $start) && ($end === null || $index <= $end);
+            }));
+        } else {
+            $window = array_slice($labels, -min(max((int) ($args['months'] ?? self::SECTOR_DATA_MONTHS), 1), 60));
+        }
+
+        $rows = [];
+        foreach ($data['data'] ?? [] as $row) {
+            $values = array_map(fn ($p) => $p['value'], $row['periods']);
+            $windowValues = array_intersect_key($values, array_flip($window));
+            if (array_filter($windowValues, fn ($v) => $v !== null) === []) {
+                continue;
+            }
+            $rows[] = [
+                'dimensions' => $row['dimensions'],
+                'latest' => $this->sectorRowStats($values),
+                'values' => $windowValues,
+            ];
+        }
+        usort($rows, fn ($a, $b) => ($b['latest']['value'] ?? -INF) <=> ($a['latest']['value'] ?? -INF));
+        $limit = $this->limit($args, 50, 300);
+
+        return [
+            'sector' => $data['sector']['name'] ?? null,
+            'dimensions' => $dimensions,
+            'filters_applied' => $data['filters_applied'] ?? [],
+            'fiscal_year' => 'July-June',
+            'periods' => $window,
+            'latest_period_in_data' => end($labels) ?: null,
+            'total_rows' => count($rows),
+            'returned' => min($limit, count($rows)),
+            'rows' => array_slice($rows, 0, $limit),
+        ];
+    }
+
+    private function sectorRowStats(array $values): array
+    {
+        $byMonth = [];
+        foreach ($values as $label => $value) {
+            $index = $this->sectorMonthIndex((string) $label);
+            if ($index !== null && $value !== null) {
+                $byMonth[$index] = $value;
+            }
+        }
+        if ($byMonth === []) {
+            return ['period' => null, 'value' => null];
+        }
+
+        $latest = max(array_keys($byMonth));
+        $fyStart = $latest - (($latest % 12) + 1 - self::PKT_FISCAL_YEAR_START_MONTH + 12) % 12;
+        $fytd = $this->sumMonths($byMonth, $fyStart, $latest);
+        $fytdPrior = $this->sumMonths($byMonth, $fyStart - 12, $latest - 12);
+
+        return [
+            'period' => \DateTime::createFromFormat('!Y-n', intdiv($latest, 12) . '-' . ($latest % 12 + 1))->format('M-y'),
+            'value' => $byMonth[$latest],
+            'mom_pct' => $this->pctChange($byMonth[$latest], $byMonth[$latest - 1] ?? null),
+            'yoy_pct' => $this->pctChange($byMonth[$latest], $byMonth[$latest - 12] ?? null),
+            'fytd' => $fytd,
+            'fytd_prior_year' => $fytdPrior,
+            'fytd_yoy_pct' => $this->pctChange($fytd, $fytdPrior),
+        ];
+    }
+
+    private function sumMonths(array $byMonth, int $from, int $to): ?float
+    {
+        $sum = 0.0;
+        for ($i = $from; $i <= $to; $i++) {
+            if (!isset($byMonth[$i])) {
+                return null;
+            }
+            $sum += $byMonth[$i];
+        }
+
+        return $sum;
+    }
+
+    private function pctChange(?float $current, ?float $previous): ?float
+    {
+        if ($current === null || $previous === null || $previous == 0.0) {
+            return null;
+        }
+
+        return round(($current - $previous) / abs($previous) * 100, 1);
+    }
+
+    private function sectorMonthArg(array $args, string $key): ?int
+    {
+        if (empty($args[$key])) {
+            return null;
+        }
+        $index = $this->sectorMonthIndex((string) $args[$key]);
+        if ($index === null) {
+            throw new McpToolException("{$key} must be Mon-YY, e.g. Jul-25");
+        }
+
+        return $index;
+    }
+
+    private function sectorMonthIndex(string $label): ?int
+    {
+        if (!preg_match('/^[A-Za-z]{3}-\d{2}$/', $label)) {
+            return null;
+        }
+        $date = \DateTime::createFromFormat('!M-y', $label);
+
+        return $date ? (int) $date->format('Y') * 12 + (int) $date->format('n') - 1 : null;
     }
 
     private function getPriceHistory(array $args): array
@@ -647,6 +928,323 @@ class McpToolService
         return ['insights' => $insights->all()];
     }
 
+    private function getLearningAndResearch(array $args): array
+    {
+        $symbol = $this->optionalString($args, 'symbol') ?? '';
+        $sector = $this->optionalString($args, 'sector') ?? '';
+        $commodity = $this->knowledgeCommodity($args);
+        $query = $this->optionalString($args, 'query') ?? '';
+        $focused = $symbol !== '' || $sector !== '' || $commodity !== null;
+
+        $result = [
+            'today' => now('Asia/Karachi')->toDateString(),
+            'research_window_days' => self::RESEARCH_MAX_AGE_DAYS,
+        ];
+        if ($symbol !== '') {
+            $result['company'] = $this->getCompanyKnowledge(['symbol' => $symbol]);
+        } elseif ($sector !== '') {
+            $result['sector'] = $this->getSectorKnowledge(['sector' => $sector, 'limit' => 80]);
+        }
+        if ($commodity !== null) {
+            $result['commodity'] = [
+                'commodity' => $commodity,
+                'learning' => $this->searchKnowledge(['scope' => 'commodity', 'commodity' => $commodity, 'limit' => 50])['notes'],
+                'research' => $this->outlooks(fn ($q) => $q->where('o.commodity', $commodity), 15),
+            ];
+        }
+        if ($query !== '') {
+            $result['learning_matching_query'] = $this->searchKnowledge(['query' => $query, 'limit' => 25])['notes'];
+        } elseif (!$focused) {
+            $result['market_learning'] = $this->searchKnowledge(['scope' => 'market', 'limit' => 30])['notes'];
+        }
+        $result['market_research'] = $this->outlooks(
+            fn ($q) => $q->whereNull('o.stock_id')->whereNull('o.sector_id'),
+            $focused ? 10 : 25,
+        );
+
+        return $result;
+    }
+
+    private function getSectorKnowledge(array $args): array
+    {
+        $sectorId = $this->resolveSectorId($this->requireString($args, 'sector'));
+        $topic = $this->knowledgeTopic($args);
+
+        $notes = $this->knowledgeNotes()
+            ->where('n.sector_id', $sectorId)
+            ->where('n.scope', 'sector')
+            ->when($topic, fn ($q) => $q->where('n.topic', $topic))
+            ->orderBy('n.topic')
+            ->orderByDesc('n.created_at')
+            ->limit($this->limit($args, 100, 300))
+            ->get();
+
+        $companies = DB::table('learning_notes as n')
+            ->join('stocks as s', 's.id', '=', 'n.stock_id')
+            ->where('n.sector_id', $sectorId)
+            ->groupBy('s.symbol')
+            ->orderByRaw('count(*) DESC')
+            ->get(['s.symbol', DB::raw('count(*) as notes')]);
+
+        return [
+            'sector' => DB::table('sectors')->where('id', $sectorId)->value('name'),
+            'note_count' => $notes->count(),
+            'notes_by_topic' => $this->groupByTopic($notes),
+            'companies_with_notes' => $companies->all(),
+            'sector_research' => $this->outlooks(fn ($q) => $q->where('o.sector_id', $sectorId)->whereNull('o.stock_id'), 10),
+        ];
+    }
+
+    private function getCompanyKnowledge(array $args): array
+    {
+        $stock = $this->resolveStock($this->requireString($args, 'symbol'));
+        $sector = DB::table('stocks as s')
+            ->leftJoin('sectors as sec', 'sec.id', '=', 's.sector_id')
+            ->where('s.id', $stock->id)
+            ->first(['sec.id', 'sec.name']);
+        $topic = $this->knowledgeTopic($args);
+
+        $notes = $this->knowledgeNotes()
+            ->where('n.stock_id', $stock->id)
+            ->when($topic, fn ($q) => $q->where('n.topic', $topic))
+            ->orderBy('n.topic')
+            ->orderByDesc('n.created_at')
+            ->limit(150)
+            ->get();
+
+        $result = [
+            'symbol' => $stock->symbol,
+            'company_name' => $stock->description,
+            'sector' => $sector->name ?? null,
+            'note_count' => $notes->count(),
+            'notes_by_topic' => $this->groupByTopic($notes),
+            'research_outlooks' => $this->outlooks(fn ($q) => $q->where('o.stock_id', $stock->id), 10),
+        ];
+
+        if (($args['include_sector'] ?? true) && $sector?->id) {
+            $sectorNotes = $this->knowledgeNotes()
+                ->where('n.sector_id', $sector->id)
+                ->where('n.scope', 'sector')
+                ->when($topic, fn ($q) => $q->where('n.topic', $topic))
+                ->orderBy('n.topic')
+                ->orderByDesc('n.created_at')
+                ->limit(80)
+                ->get();
+            $result['sector_notes_by_topic'] = $this->groupByTopic($sectorNotes);
+            $result['sector_research'] = $this->outlooks(fn ($q) => $q->where('o.sector_id', $sector->id)->whereNull('o.stock_id'), 5);
+        }
+
+        return $result;
+    }
+
+    private function searchKnowledge(array $args): array
+    {
+        $query = $this->optionalString($args, 'query') ?? '';
+        $scope = $args['scope'] ?? null;
+        if ($scope !== null && !in_array($scope, self::KNOWLEDGE_SCOPES, true)) {
+            throw new McpToolException('scope must be one of: ' . implode(', ', self::KNOWLEDGE_SCOPES));
+        }
+        $topic = $this->knowledgeTopic($args);
+        $commodity = $this->knowledgeCommodity($args);
+        $sector = $this->optionalString($args, 'sector');
+        $symbol = $this->optionalString($args, 'symbol');
+        $sectorId = $sector !== null ? $this->resolveSectorId($sector) : null;
+        $stockId = $symbol !== null ? $this->resolveStock($symbol)->id : null;
+        if ($query === '' && !$scope && !$topic && !$commodity && !$sectorId && !$stockId) {
+            throw new McpToolException('Provide query and/or at least one filter (scope, commodity, sector, symbol, topic)');
+        }
+
+        $base = $this->knowledgeNotes()
+            ->when($scope, fn ($q) => $q->where('n.scope', $scope))
+            ->when($topic, fn ($q) => $q->where('n.topic', $topic))
+            ->when($commodity, fn ($q) => $q->where('n.commodity', $commodity))
+            ->when($sectorId, fn ($q) => $q->where('n.sector_id', $sectorId))
+            ->when($stockId, fn ($q) => $q->where('n.stock_id', $stockId));
+        $limit = $this->limit($args, 20, 100);
+
+        if ($query === '') {
+            $notes = (clone $base)->orderByDesc('n.created_at')->limit($limit)->get();
+        } else {
+            $notes = (clone $base)
+                ->whereRaw("n.search @@ websearch_to_tsquery('english', ?)", [$query])
+                ->orderByRaw("ts_rank(n.search, websearch_to_tsquery('english', ?)) DESC", [$query])
+                ->limit($limit)
+                ->get();
+            // Stemmed search misses tokens like "E&P" or tickers inside notes
+            if ($notes->isEmpty()) {
+                $notes = (clone $base)
+                    ->whereRaw('n.note ILIKE ?', ['%' . addcslashes($query, '%_\\') . '%'])
+                    ->orderByDesc('n.created_at')
+                    ->limit($limit)
+                    ->get();
+            }
+        }
+
+        return [
+            'returned' => $notes->count(),
+            'notes' => $notes->map(fn ($n) => $this->knowledgeNote($n, true))->all(),
+        ];
+    }
+
+    private function getResearchOutlooks(array $args): array
+    {
+        $symbol = $this->optionalString($args, 'symbol');
+        $sector = $this->optionalString($args, 'sector');
+        $stockId = $symbol !== null ? $this->resolveStock($symbol)->id : null;
+        $sectorId = $sector !== null ? $this->resolveSectorId($sector) : null;
+        $since = $this->optionalString($args, 'since');
+        if ($since !== null && !(preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $since, $date)
+                && checkdate((int) $date[2], (int) $date[3], (int) $date[1]))) {
+            throw new McpToolException('since must be a real date as YYYY-MM-DD');
+        }
+
+        $marketOnly = (bool) ($args['market'] ?? false);
+        if ($marketOnly && ($stockId || $sectorId)) {
+            throw new McpToolException('market cannot be combined with symbol or sector');
+        }
+        $commodity = $this->knowledgeCommodity($args);
+
+        $outlooks = $this->outlooks(function ($q) use ($stockId, $sectorId, $since, $marketOnly, $commodity) {
+            $q->when($stockId, fn ($q) => $q->where('o.stock_id', $stockId))
+                ->when($sectorId, fn ($q) => $q->where('o.sector_id', $sectorId))
+                ->when($marketOnly, fn ($q) => $q->whereNull('o.stock_id')->whereNull('o.sector_id'))
+                ->when($commodity, fn ($q) => $q->where('o.commodity', $commodity))
+                ->when($since, fn ($q) => $q->where('o.report_date', '>=', $since));
+        }, $this->limit($args, 50, 200));
+
+        return [
+            'today' => now('Asia/Karachi')->toDateString(),
+            'kind' => 'analyst expectations and dated observations, not reported results',
+            'returned' => count($outlooks),
+            'outlooks' => $outlooks,
+        ];
+    }
+
+    private function getKnowledgeSource(array $args): array
+    {
+        $id = (string) ($args['source_id'] ?? '');
+        if (!ctype_digit($id)) {
+            throw new McpToolException('source_id must be the number from a knowledge note or research outlook');
+        }
+
+        $cutoff = now('Asia/Karachi')->subDays(self::RESEARCH_MAX_AGE_DAYS)->toDateString();
+        // A broker report is served only while it still has current research or taught learning notes.
+        $row = DB::table('ingest_jobs as j')->where('j.id', (int) $id)->where('j.status', 'done')
+            ->where(fn ($q) => $q->where('j.kind', '!=', 'pdf_research')
+                ->orWhereExists(fn ($e) => $e->select(DB::raw(1))->from('learning_notes as n')->whereColumn('n.job_id', 'j.id'))
+                ->orWhereExists(fn ($e) => $e->select(DB::raw(1))->from('research_outlooks as o')
+                    ->whereColumn('o.job_id', 'j.id')->where('o.report_date', '>=', $cutoff)))
+            ->first(['j.id', 'j.kind', 'j.title', DB::raw("j.payload->>'url' as source_url"), 'j.summary', 'j.created_at', 'j.text']);
+        if (!$row) {
+            throw new McpToolException("Source not found (a research report goes once its outlooks expire): {$id}");
+        }
+
+        $offset = max((int) ($args['offset'] ?? 0), 0);
+        $maxChars = min(max((int) ($args['max_chars'] ?? 20000), 1000), self::SOURCE_MAX_CHARS);
+        $total = mb_strlen($row->text);
+        $result = (array) $row;
+        $result['text'] = mb_substr($row->text, $offset, $maxChars);
+        $result['total_chars'] = $total;
+        $result['offset'] = $offset;
+        $result['next_offset'] = $offset + $maxChars < $total ? $offset + $maxChars : null;
+
+        return $result;
+    }
+
+    private function knowledgeNotes(): \Illuminate\Database\Query\Builder
+    {
+        return DB::table('learning_notes as n')
+            ->join('ingest_jobs as src', 'src.id', '=', 'n.job_id')
+            ->leftJoin('sectors as sec', 'sec.id', '=', 'n.sector_id')
+            ->leftJoin('stocks as st', 'st.id', '=', 'n.stock_id')
+            ->select([
+                'n.scope', 'n.topic', 'n.note', 'n.quote', 'n.created_at', 'n.commodity', 'sec.name as sector', 'st.symbol',
+                'n.job_id as source_id', 'src.title as source_title', 'src.kind as source_kind',
+                DB::raw("src.payload->>'url' as source_url"),
+            ]);
+    }
+
+    private function knowledgeNote(object $note, bool $withContext = false): array
+    {
+        $row = [
+            'note' => $note->note,
+            'quote' => $note->quote,
+            'symbol' => $note->symbol,
+            'source' => [
+                'source_id' => $note->source_id,
+                'title' => $note->source_title,
+                'kind' => $note->source_kind,
+                'url' => $note->source_url,
+                'added' => substr((string) $note->created_at, 0, 10),
+            ],
+        ];
+        if ($withContext) {
+            $row = ['scope' => $note->scope, 'topic' => $note->topic, 'sector' => $note->sector, 'commodity' => $note->commodity] + $row;
+        }
+
+        return $row;
+    }
+
+    private function groupByTopic($notes): array
+    {
+        return $notes->groupBy('topic')
+            ->map(fn ($group) => $group->map(fn ($n) => $this->knowledgeNote($n))->values()->all())
+            ->all();
+    }
+
+    private function outlooks(callable $filter, int $limit): array
+    {
+        $query = DB::table('research_outlooks as o')
+            ->join('ingest_jobs as src', 'src.id', '=', 'o.job_id')
+            ->leftJoin('stocks as st', 'st.id', '=', 'o.stock_id')
+            ->leftJoin('sectors as sec', 'sec.id', '=', 'o.sector_id')
+            ->where('o.report_date', '>=', now('Asia/Karachi')->subDays(self::RESEARCH_MAX_AGE_DAYS)->toDateString())
+            // Same rule as the bot's nightly cleanup: a forecast is over once the company announces results.
+            ->whereNotExists(fn ($q) => $q->select(DB::raw(1))->from('financial_results as fr')
+                ->whereColumn('fr.stock_id', 'o.stock_id')
+                ->whereColumn('fr.announcement_date', '>', 'o.report_date'));
+        $filter($query);
+
+        return $query->orderByDesc('o.report_date')
+            ->orderByDesc('o.created_at')
+            ->limit($limit)
+            ->get([
+                'st.symbol', 'sec.name as sector', 'o.commodity', 'o.period', 'o.earnings_view', 'o.margin_view', 'o.revenue_view',
+                'o.expected_eps', 'o.target_price', 'o.rating', 'o.outlook',
+                'o.broker_name', 'o.report_date', 'o.created_at as received_at', 'src.title as report_title', 'o.job_id as source_id',
+            ])
+            ->map(function ($o) {
+                $o->level = $o->symbol !== null ? 'company' : ($o->sector !== null ? 'sector' : 'market');
+                $o->expected_eps = $o->expected_eps !== null ? (float) $o->expected_eps : null;
+                $o->target_price = $o->target_price !== null ? (float) $o->target_price : null;
+                $o->received_at = \Carbon\Carbon::parse($o->received_at)->setTimezone('Asia/Karachi')->toIso8601String();
+                $o->age_days = (int) \Carbon\Carbon::parse($o->report_date)->diffInDays(now('Asia/Karachi')->startOfDay());
+
+                return (array) $o;
+            })
+            ->all();
+    }
+
+    private function knowledgeTopic(array $args): ?string
+    {
+        $topic = $args['topic'] ?? null;
+        if ($topic !== null && !in_array($topic, self::KNOWLEDGE_TOPICS, true)) {
+            throw new McpToolException('topic must be one of: ' . implode(', ', self::KNOWLEDGE_TOPICS));
+        }
+
+        return $topic;
+    }
+
+    private function knowledgeCommodity(array $args): ?string
+    {
+        $commodity = $args['commodity'] ?? null;
+        if ($commodity !== null && !in_array($commodity, self::KNOWLEDGE_COMMODITIES, true)) {
+            throw new McpToolException('commodity must be one of: ' . implode(', ', self::KNOWLEDGE_COMMODITIES));
+        }
+
+        return $commodity;
+    }
+
     private function journalEntry(JournalEntry $entry): array
     {
         return [
@@ -775,6 +1373,19 @@ class McpToolService
         }
 
         return trim($value);
+    }
+
+    private function optionalString(array $args, string $key): ?string
+    {
+        $value = $args[$key] ?? null;
+        if ($value === null) {
+            return null;
+        }
+        if (!is_string($value)) {
+            throw new McpToolException("{$key} must be a string");
+        }
+
+        return trim($value) === '' ? null : trim($value);
     }
 
     private function limit(array $args, int $default, int $max): int

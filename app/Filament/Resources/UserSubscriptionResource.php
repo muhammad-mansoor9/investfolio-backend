@@ -15,7 +15,7 @@ use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 
-// Read-only: SubscriptionSyncService owns these rows; direct grants are made from the user's page.
+// Read-only: App\Billing\PaddleHooks keeps these rows in step with Paddle; direct grants are made from the user's page.
 class UserSubscriptionResource extends Resource
 {
     use BelongsToAdminModule;

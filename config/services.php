@@ -37,4 +37,9 @@ return [
         'redirect'      => env('GOOGLE_REDIRECT_URL', 'http://127.0.0.1:8000/api/auth/google/callback'),
     ],
 
+    // Shared secret the external daily data jobs send to /api/admin/cache-* (header X-Cache-Hook-Secret).
+    'cache_hook' => [
+        'secret' => env('CACHE_HOOK_SECRET'),
+    ],
+
 ];

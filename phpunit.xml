@@ -21,8 +21,17 @@
         <env name="APP_ENV" value="testing"/>
         <env name="BCRYPT_ROUNDS" value="4"/>
         <env name="CACHE_DRIVER" value="array"/>
-        <!-- <env name="DB_CONNECTION" value="sqlite"/> -->
-        <!-- <env name="DB_DATABASE" value=":memory:"/> -->
+        <!-- A local database loaded from ../schema.sql, never the one in .env: tests write (inside transactions). -->
+        <env name="DB_CONNECTION" value="pgsql" force="true"/>
+        <env name="DATABASE_URL" value="" force="true"/>
+        <env name="DB_HOST" value="127.0.0.1" force="true"/>
+        <env name="DB_PORT" value="5432" force="true"/>
+        <env name="DB_DATABASE" value="psx_test" force="true"/>
+        <env name="DB_USERNAME" value="psx_user" force="true"/>
+        <env name="DB_PASSWORD" value="psx_test" force="true"/>
+        <env name="PADDLE_ENVIRONMENT" value="sandbox" force="true"/>
+        <env name="PADDLE_API_KEY" value="" force="true"/>
+        <env name="PADDLE_WEBHOOK_SECRET" value="" force="true"/>
         <env name="MAIL_MAILER" value="array"/>
         <env name="QUEUE_CONNECTION" value="sync"/>
         <env name="SESSION_DRIVER" value="array"/>

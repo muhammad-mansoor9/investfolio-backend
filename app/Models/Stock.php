@@ -40,33 +40,4 @@ class Stock extends PgsqlModel
     {
         return $this->hasOne(StockPrice::class)->latestOfMany('date');
     }
-
-    public function buyLots()
-    {
-        return $this->hasMany(BuyLot::class);
-    }
-
-    // Method to get available buy lots for FIFO selling (ordered by date)
-    public function availableBuyLots()
-    {
-        return $this->buyLots()
-            ->where('remaining_quantity', '>', 0)
-            ->orderBy('date', 'asc')
-            ->orderBy('created_at', 'asc');
-    }
-
-    // Method to get buy lots for a specific portfolio
-    public function buyLotsForPortfolio($portfolioId)
-    {
-        return $this->buyLots()->where('portfolio_id', $portfolioId);
-    }
-
-    // Method to get available buy lots for a specific portfolio (for FIFO)
-    public function availableBuyLotsForPortfolio($portfolioId)
-    {
-        return $this->buyLotsForPortfolio($portfolioId)
-            ->where('remaining_quantity', '>', 0)
-            ->orderBy('date', 'asc')
-            ->orderBy('created_at', 'asc');
-    }
 }

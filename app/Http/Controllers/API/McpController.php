@@ -75,7 +75,9 @@ class McpController extends BaseController
                 . 'Prices and financial statements are in PKR. '
                 . 'FIPI/LIPI sector flows (get_fipi_lipi_sector_flows) are in USD while market flows (get_fipi_lipi_market_flows) are in PKR — never compare the two directly. '
                 . 'Revenue/EPS growth is quarterly (QoQ, YoY, TTM); monthly earnings growth does not exist. '
-                . 'Signal states are 1=Bearish to 5=Very Bullish.',
+                . 'Signal states are 1=Bearish to 5=Very Bullish. '
+                . 'For every question about PSX stocks, sectors, the market, the economy or commodities (gold, silver, oil…), call get_learning_and_research first: the user\'s own LEARNING (timeless rules from expert talks, videos, notes and books, each citing its source) and RESEARCH (dated expectations and statements from the last 120 days). Build the reasoning on the learning and apply it to current numbers from the other tools; drill down with get_company_learning, get_sector_learning, search_learning and get_research, and verify with get_source_text. '
+                . 'Always present research as forecasts or dated statements with broker and report date, never as reported results.',
         ];
     }
 
@@ -107,7 +109,7 @@ class McpController extends BaseController
         } catch (\Throwable $e) {
             Log::error('MCP tool error', ['tool' => $name, 'error' => $e->getMessage()]);
 
-            return $this->toolResult($id, ['error' => 'Tool execution failed: ' . $e->getMessage()], true);
+            return $this->toolResult($id, ['error' => 'Tool execution failed. Check the arguments and try again.'], true);
         }
     }
 

@@ -104,14 +104,14 @@ class AuthController extends BaseController
         ]);
     }
 
-    public function googleRedirect(): RedirectResponse
+    public function googleRedirect(Request $request): RedirectResponse
     {
         // There is no session: the anti-forgery state is bound to this browser by a short-lived httpOnly cookie
         // and checked in the callback before the code is exchanged.
         $state = Str::random(40);
 
         return Socialite::driver('google')->stateless()->with(['state' => $state])->redirect()
-            ->withCookie(cookie(self::GOOGLE_STATE_COOKIE, $state, 10, '/api/auth/google', null, null, true, false, 'lax'));
+            ->withCookie(cookie(self::GOOGLE_STATE_COOKIE, $state, 10, '/api/auth/google', null, $request->isSecure(), true, false, 'lax'));
     }
 
     public function googleCallback(Request $request): RedirectResponse

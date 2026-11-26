@@ -11,7 +11,6 @@ class UserSubscription extends PgsqlModel
 
     protected $table = 'user_subscriptions';
 
-    // Keep microseconds: last_event_at orders Paddle entity versions that can land in the same second.
     protected $dateFormat = 'Y-m-d H:i:s.uP';
 
     protected $fillable = [
@@ -24,14 +23,12 @@ class UserSubscription extends PgsqlModel
         'paddle_subscription_id',
         'cancel_at_period_end',
         'canceled_at',
-        'last_event_at',
     ];
 
     protected $casts = [
         'starts_at' => 'datetime',
         'current_period_end' => 'datetime',
         'canceled_at' => 'datetime',
-        'last_event_at' => 'datetime',
         'cancel_at_period_end' => 'boolean',
     ];
 
@@ -64,11 +61,24 @@ class UserSubscription extends PgsqlModel
     }
 
     /**
+     * The paid period plus the grace period (config paddle.grace_hours) is over and no renewal arrived, as in
+     * PaddleSubscription::grantsAccess(). Checked when entitlements are read, so access ends on time even before
+     * paddle:reconcile or a webhook updates the row.
+     */
+    public function hasLapsed(): bool
+    {
+        return in_array($this->status, ['active', 'trialing', 'past_due'], true)
+            && $this->hasPaddleSubscription()
+            && $this->current_period_end !== null
+            && $this->current_period_end->copy()->addHours((int) config('paddle.grace_hours', 72))->isPast();
+    }
+
+    /**
      * Paid features are currently granted: a purchased plan, or one granted directly without Paddle.
-     * A paused subscription keeps its plan but not its features.
+     * A paused or lapsed subscription keeps its plan but not its features.
      */
     public function isPaid(): bool
     {
-        return !$this->plan->is_default && !$this->isPaused();
+        return !$this->plan->is_default && !$this->isPaused() && !$this->hasLapsed();
     }
 }

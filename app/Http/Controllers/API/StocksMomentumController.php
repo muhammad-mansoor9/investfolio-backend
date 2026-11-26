@@ -232,7 +232,6 @@ class StocksMomentumController extends BaseController
             $requestedDate = $request->get('date');
             $investfolioLiquidShariah = $request->boolean('investfolio_liquid_shariah', false);
 
-
             $strategies = ['explosive', 'swing', 'positional'];
             $cutoffDate = $requestedDate ?? date('Y-m-d');
             $resolvedDates = [];
@@ -399,93 +398,6 @@ class StocksMomentumController extends BaseController
         }
     }
 
-    public function debugSignals(Request $request): JsonResponse
-    {
-        try {
-            $validator = Validator::make($request->all(), [
-                'date' => 'sometimes|date_format:Y-m-d',
-            ]);
-
-            if ($validator->fails()) {
-                return $this->validationErrorResponse($validator->errors());
-            }
-
-            $requestedDate = $request->get('date');
-
-            $resolvedDate = $requestedDate
-                ? DB::table('stock_signals')->where('signal_date', '<=', $requestedDate)->max('signal_date')
-                : DB::table('stock_signals')->max('signal_date');
-
-            // Get all unique strategies and their signals for the resolved date
-            $allStrategies = DB::table('stock_signals as ss')
-                ->select(['ss.strategy', 'ss.signal_name'])
-                ->distinct()
-                ->where('ss.signal_date', $resolvedDate)
-                ->orderBy('ss.strategy')
-                ->orderBy('ss.signal_name')
-                ->get();
-
-            // Organize by strategy
-            $signalsByStrategy = [];
-            foreach ($allStrategies as $row) {
-                if (!isset($signalsByStrategy[$row->strategy])) {
-                    $signalsByStrategy[$row->strategy] = [];
-                }
-                $signalsByStrategy[$row->strategy][] = $row->signal_name;
-            }
-
-            // Get sample data from each strategy (one stock per strategy)
-            $sampleData = [];
-            foreach (array_keys($signalsByStrategy) as $strategy) {
-                $sample = DB::table('stock_signals as ss')
-                    ->join('stocks as s', 'ss.stock_id', '=', 's.id')
-                    ->select([
-                        's.symbol',
-                        'ss.strategy',
-                        'ss.signal_name',
-                        'ss.signal_state',
-                    ])
-                    ->where('ss.signal_date', $resolvedDate)
-                    ->where('ss.strategy', $strategy)
-                    ->orderBy('s.symbol')
-                    ->limit(1)
-                    ->get();
-
-                if ($sample->isNotEmpty()) {
-                    $sampleData[$strategy] = $sample->toArray();
-                }
-            }
-
-            // Build response
-            $signals = [];
-            foreach ($signalsByStrategy as $strategy => $columns) {
-                $signals[] = [
-                    'type' => $strategy,
-                    'unique_signal_columns' => $columns,
-                    'sample_data' => $sampleData[$strategy] ?? [],
-                ];
-            }
-
-            // Get total stocks with data for this date
-            $totalStocksWithSignals = DB::table('stock_signals as ss')
-                ->join('stocks as s', 'ss.stock_id', '=', 's.id')
-                ->where('ss.signal_date', $resolvedDate)
-                ->select('s.symbol')
-                ->distinct()
-                ->count();
-
-            return $this->successResponse([
-                'resolved_date' => $resolvedDate,
-                'signals' => $signals,
-                'total_stocks_with_signals' => $totalStocksWithSignals,
-                'total_signal_records' => DB::table('stock_signals')->where('signal_date', $resolvedDate)->count(),
-            ], 'Debug info');
-
-        } catch (\Exception $e) {
-            return $this->serverErrorResponse('Debug error', $e);
-        }
-    }
-
     private function calculateStrategyScores(array $strategies): array
     {
         foreach ($strategies as $strategy => $data) {
@@ -609,5 +521,4 @@ class StocksMomentumController extends BaseController
 
         return min(100, max(0, $overallScore));
     }
-
 }

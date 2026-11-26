@@ -2,9 +2,9 @@
 
 namespace App\Filament\Resources;
 
+use App\Billing\Paddle\Models\PaddleWebhookEvent;
 use App\Filament\Concerns\BelongsToAdminModule;
 use App\Filament\Resources\PaddleWebhookEventResource\Pages;
-use App\Models\PaddleWebhookEvent;
 use App\Support\AdminModules;
 use Filament\Infolists\Components\Section;
 use Filament\Infolists\Components\TextEntry;
@@ -16,7 +16,7 @@ use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Support\HtmlString;
 
-// Read-only: events are replayed by Paddle or /billing/sync, never from here.
+// Read-only: failed events are retried by Paddle and by paddle:reconcile (hourly), never from here.
 class PaddleWebhookEventResource extends Resource
 {
     use BelongsToAdminModule;
@@ -33,7 +33,9 @@ class PaddleWebhookEventResource extends Resource
 
     protected static ?string $navigationLabel = 'Paddle events';
 
-    protected static ?int $navigationSort = 4;
+    protected static ?int $navigationSort = 6;
+
+    public const STATUSES = ['received', 'processed', 'ignored', 'failed'];
 
     public static function canCreate(): bool
     {
@@ -52,12 +54,17 @@ class PaddleWebhookEventResource extends Resource
         return 'danger';
     }
 
+    public static function getNavigationBadgeTooltip(): ?string
+    {
+        return 'Failed in the last 7 days';
+    }
+
     public static function statusColor(string $status): string
     {
         return match ($status) {
             'processed' => 'success',
             'failed' => 'danger',
-            'ignored', 'skipped' => 'gray',
+            'ignored' => 'gray',
             default => 'info',
         };
     }
@@ -65,12 +72,13 @@ class PaddleWebhookEventResource extends Resource
     public static function table(Table $table): Table
     {
         return $table
-            ->defaultSort('occurred_at', 'desc')
+            ->defaultSort('id', 'desc')
             ->columns([
                 TextColumn::make('event_type')->label('Event')->weight('medium')->searchable()
                     ->description(fn (PaddleWebhookEvent $record) => $record->event_id),
                 TextColumn::make('status')->badge()->formatStateUsing(fn (string $state) => ucfirst($state))
                     ->color(fn (string $state) => self::statusColor($state)),
+                TextColumn::make('attempts')->numeric()->alignEnd()->toggleable(),
                 TextColumn::make('error')->limit(70)->wrap()->placeholder('—')->color('danger')
                     ->tooltip(fn (PaddleWebhookEvent $record) => $record->error),
                 TextColumn::make('occurred_at')->label('Occurred')->dateTime('d M Y, H:i')->sortable()
@@ -78,9 +86,7 @@ class PaddleWebhookEventResource extends Resource
                 TextColumn::make('processed_at')->label('Processed')->since()->dateTimeTooltip()->placeholder('Not yet')->toggleable(),
             ])
             ->filters([
-                SelectFilter::make('status')
-                    ->options(fn () => PaddleWebhookEvent::query()->distinct()->orderBy('status')->pluck('status')
-                        ->mapWithKeys(fn ($status) => [$status => ucfirst($status)])->all()),
+                SelectFilter::make('status')->options(array_combine(self::STATUSES, array_map('ucfirst', self::STATUSES))),
                 SelectFilter::make('event_type')->label('Event')->searchable()
                     ->options(fn () => PaddleWebhookEvent::query()->distinct()->orderBy('event_type')->pluck('event_type', 'event_type')->all()),
             ])
@@ -88,7 +94,7 @@ class PaddleWebhookEventResource extends Resource
                 Tables\Actions\ViewAction::make()->iconButton(),
             ])
             ->emptyStateHeading('No webhooks received yet')
-            ->emptyStateDescription('Paddle posts subscription and transaction events to /api/paddle/webhook.')
+            ->emptyStateDescription('Paddle posts subscription, transaction and adjustment events to /api/paddle/webhook.')
             ->emptyStateIcon('heroicon-o-bolt');
     }
 
@@ -105,6 +111,7 @@ class PaddleWebhookEventResource extends Resource
                     TextEntry::make('occurred_at')->dateTime('d M Y, H:i:s'),
                     TextEntry::make('created_at')->label('Received')->dateTime('d M Y, H:i:s'),
                     TextEntry::make('processed_at')->dateTime('d M Y, H:i:s')->placeholder('Not yet'),
+                    TextEntry::make('attempts'),
                     TextEntry::make('error')->columnSpanFull()->color('danger')->placeholder('—')
                         ->visible(fn (PaddleWebhookEvent $record) => filled($record->error)),
                 ]),

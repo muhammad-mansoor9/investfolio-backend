@@ -7,9 +7,7 @@ use App\Services\SectorPEService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
 
 class PEAnalysisController extends Controller
@@ -233,112 +231,5 @@ class PEAnalysisController extends Controller
         }
 
         return round($sorted->get($middle), 2);
-    }
-
-    public function cacheSectorAndStockPE(Request $request): JsonResponse
-    {
-        try {
-            $validator = Validator::make($request->all(), [
-                'stocks' => 'required|array|min:1',
-                'stocks.*.stock_id' => 'required|uuid|exists:stocks,id',
-                'stocks.*.symbol' => 'required|string|max:10',
-                'stocks.*.ttm_pe' => 'required|numeric|min:0',
-            ]);
-
-            if ($validator->fails()) {
-                return $this->validationErrorResponse($validator->errors());
-            }
-
-            $stocksData = $request->get('stocks');
-            $stocksBySector = [];
-            $cachedStocks = [];
-
-            foreach ($stocksData as $stock) {
-                Cache::forever(
-                    "psx:stock_ttm_pe_latest:{$stock['symbol']}",
-                    [
-                        'stock_id' => $stock['stock_id'],
-                        'symbol' => $stock['symbol'],
-                        'ttm_pe' => (float) $stock['ttm_pe'],
-                    ]
-                );
-
-                $dbStock = DB::table('stocks')
-                    ->select('id', 'sector_id', 'symbol', 'market_cap')
-                    ->where('id', $stock['stock_id'])
-                    ->first();
-
-                // A PE of exactly 0 can't be weighted (division by zero) and
-                // isn't a meaningful ratio anyway, so it's skipped for the
-                // sector aggregate but still cached individually above.
-                if ($dbStock && (float) $stock['ttm_pe'] > 0) {
-                    $stocksBySector[$dbStock->sector_id][] = [
-                        'market_cap' => (float) $dbStock->market_cap,
-                        'ttm_pe' => (float) $stock['ttm_pe'],
-                    ];
-                }
-
-                $cachedStocks[] = [
-                    'symbol' => $stock['symbol'],
-                    'ttm_pe' => (float) $stock['ttm_pe'],
-                ];
-            }
-
-            $cachedSectors = [];
-            foreach ($stocksBySector as $sectorId => $entries) {
-                // Market-cap-weighted, consistent with SectorPEService:
-                //   Sector PE = SUM(market_cap) / SUM(market_cap / ttm_pe)
-                // (market_cap / pe === market_cap * eps / price, i.e. implied
-                // net income) rather than a plain average of PE ratios, so a
-                // single large-cap constituent isn't diluted by several
-                // small-cap ones the way a simple average would.
-                $totalMarketCap = array_sum(array_column($entries, 'market_cap'));
-                $totalImpliedEarnings = array_sum(array_map(
-                    fn ($e) => $e['market_cap'] / $e['ttm_pe'],
-                    $entries
-                ));
-
-                $weightedPe = $totalImpliedEarnings > 0
-                    ? round($totalMarketCap / $totalImpliedEarnings, 2)
-                    : null;
-
-                $sector = DB::table('sectors')
-                    ->select('id', 'name')
-                    ->where('id', $sectorId)
-                    ->first();
-
-                if ($sector) {
-                    $sectorData = [
-                        'sector_id' => $sector->id,
-                        'sector_name' => $sector->name,
-                        'avg_pe' => $weightedPe,
-                        'total_stocks' => count($entries),
-                    ];
-
-                    Cache::put(
-                        "psx:sector_pe_avg:{$sectorId}",
-                        $sectorData,
-                        24 * 60 * 60
-                    );
-
-                    $cachedSectors[] = $sectorData;
-                }
-            }
-
-            Log::info('Sector and stock P/E cached', [
-                'stocks_cached' => count($cachedStocks),
-                'sectors_cached' => count($cachedSectors),
-            ]);
-
-            return $this->successResponse([
-                'stocks_cached' => count($cachedStocks),
-                'sectors_cached' => count($cachedSectors),
-                'sector_data' => $cachedSectors,
-                'stock_data' => $cachedStocks,
-            ], 'Stock TTM PE and sector average PE cached successfully');
-
-        } catch (\Exception $e) {
-            return $this->serverErrorResponse('Failed to cache P/E data', $e);
-        }
     }
 }

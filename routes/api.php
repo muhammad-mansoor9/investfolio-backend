@@ -22,6 +22,7 @@ use App\Http\Controllers\API\PerformanceAnalysisController;
 use App\Http\Controllers\API\RecentEarningsController;
 use App\Http\Controllers\API\RevenueRankingController;
 use App\Http\Controllers\API\SectorController;
+use App\Http\Controllers\API\SectorFundamentalsController;
 use App\Http\Controllers\API\SectorVolumeHistoryController;
 use App\Http\Controllers\API\StockController;
 use App\Http\Controllers\API\StockRetracementController;
@@ -38,11 +39,10 @@ use App\Http\Controllers\API\MarketIntelligenceController;
 use App\Http\Controllers\API\McpConnectionController;
 use App\Http\Controllers\API\McpOAuthController;
 use App\Http\Controllers\API\BillingController;
-use App\Http\Controllers\API\PaddleWebhookController;
 use App\Http\Controllers\API\PlanController;
 use Illuminate\Support\Facades\Route;
 
-// Auth â€” public
+// Auth — public
 Route::post('auth/register', [AuthController::class, 'register'])->middleware('throttle:10,1');
 Route::post('auth/login', [AuthController::class, 'login'])->middleware('throttle:10,1');
 Route::get('auth/google/redirect', [AuthController::class, 'googleRedirect'])->middleware('throttle:20,1');
@@ -55,7 +55,7 @@ Route::get('auth/email/verify/{id}/{hash}', [AuthController::class, 'verifyEmail
     ->middleware('throttle:10,1')
     ->name('auth.email.verify');
 
-// Landing Page â€” public
+// Landing Page — public
 Route::prefix('landing')->group(function () {
     Route::post('newsletter-signup', [LandingPageController::class, 'newsletterSignup'])->middleware('throttle:5,1');
     Route::get('stats', [LandingPageController::class, 'getStats']);
@@ -78,7 +78,6 @@ Route::prefix('stocks')->group(function () {
     Route::get('/last-trading-date', [StockController::class, 'getLastTradingDate']);
     Route::get('/prices', [StockController::class, 'getStockPricesByDate']);
     Route::get('/insider-analysis', [StockController::class, 'getInsiderAnalysis']);
-    Route::get('/weekly-insider-report', [StockController::class, 'getWeeklyInsiderReport']);
     Route::get('/{stockId}/details', [StockController::class, 'getStockDetails']);
     Route::prefix('symbol')->group(function () {
         Route::get('/{symbol}/details', [StockController::class, 'getStockDetailsBySymbol']);
@@ -91,11 +90,12 @@ Route::prefix('stocks-analysis')->group(function () {
 });
 
 Route::get('/stocks-momentum', [StocksMomentumController::class, 'getStockSignals']);
-Route::get('/stocks-momentum/debug', [StocksMomentumController::class, 'debugSignals']);
 
 Route::prefix('sectors')->group(function () {
     Route::get('/', [SectorController::class, 'getAllSectors']);
     Route::get('{sectorId}/stocks', [SectorController::class, 'getSectorStocks']);
+    Route::get('analysis/{sectorId}/parameters', [SectorFundamentalsController::class, 'getParameters']);
+    Route::post('analysis/{sectorId}/data', [SectorFundamentalsController::class, 'getData']);
 });
 
 Route::prefix('indices')->group(function () {
@@ -111,7 +111,6 @@ Route::prefix('dividends')->group(function () {
     Route::get('/', [DividendHistoryController::class, 'getDividends']);
     Route::get('/upcoming', [DividendHistoryController::class, 'getUpcomingDividends']);
     Route::get('/stock/{stockId}', [DividendHistoryController::class, 'getDividendsByStock']);
-    Route::get('/stock/{stockId}/summary', [DividendHistoryController::class, 'getDividendSummaryByStock']);
 });
 
 Route::get('/board-meetings', [BoardMeetingController::class, 'index']);
@@ -160,20 +159,10 @@ Route::get('/revenue-ranking', [RevenueRankingController::class, 'getRevenueRank
 Route::get('/pe-analysis', [PEAnalysisController::class, 'getPEAnalysis']);
 Route::get('/latest-results', [LatestResultsController::class, 'getLatestResults']);
 
-Route::get('/test', function () {
-    try {
-        \Illuminate\Support\Facades\DB::connection()->getPdo();
-        return 'Database connected successfully';
-    } catch (\Exception $e) {
-        return 'Connection failed: ' . $e->getMessage();
-    }
-});
-
 Route::prefix('ratios')->group(function () {
     Route::get('/metadata', [FinancialRatioController::class, 'getMetadata']);
     Route::get('/category/{categoryName}', [FinancialRatioController::class, 'getCategoryRatios']);
     Route::get('/sector/{sectorId}', [FinancialRatioController::class, 'getSectorRatios']);
-    Route::post('/clear-cache', [FinancialRatioController::class, 'clearCache']);
 });
 
 Route::prefix('screener')->group(function () {
@@ -182,17 +171,14 @@ Route::prefix('screener')->group(function () {
 
 Route::get('/broker-research', [BrokerResearchController::class, 'getBrokerResearch']);
 
-// MCP OAuth â€” public client lookup for the authorize screen
+// MCP OAuth — public client lookup for the authorize screen
 Route::get('oauth/clients/{id}', [McpOAuthController::class, 'showClient']);
 
-// Plans (public, for the pricing page) and the Paddle webhook (authenticated by its signature)
+// Plans (public, for the pricing page). The Paddle webhook (POST /api/paddle/webhook) is registered by
+// App\Billing\Paddle\PaddleServiceProvider from config/paddle.php.
 Route::get('plans', [PlanController::class, 'index']);
-Route::post('paddle/webhook', [PaddleWebhookController::class, 'handle'])
-    ->name('paddle.webhook')
-    ->withoutMiddleware('throttle:api')
-    ->middleware('throttle:300,1');
 
-// Valuation calculator â€” public calculate, authenticated save/retrieve/delete
+// Valuation calculator — public calculate, authenticated save/retrieve/delete
 Route::prefix('valuations')->group(function () {
     Route::post('/calculate', [ValuationController::class, 'calculate']);
 });
@@ -256,7 +242,7 @@ Route::middleware(['auth:sanctum', 'abilities:web', 'active'])->group(function (
         Route::post('resume', [BillingController::class, 'resume'])->middleware('throttle:5,1');
         Route::post('change-plan', [BillingController::class, 'changePlan'])->middleware('throttle:5,1');
         Route::get('transactions', [BillingController::class, 'transactions']);
-        Route::get('transactions/{id}/invoice', [BillingController::class, 'invoice'])->whereUuid('id')->middleware('throttle:20,1');
+        Route::get('transactions/{id}/invoice', [BillingController::class, 'invoice'])->whereNumber('id')->middleware('throttle:20,1');
     });
 
     Route::prefix('settings/ai')->group(function () {
@@ -268,8 +254,8 @@ Route::middleware(['auth:sanctum', 'abilities:web', 'active'])->group(function (
     });
 });
 
-// Admin/Webhook routes â€” cache updates from daily job
-Route::prefix('admin')->group(function () {
+// Cache hooks for the external daily data jobs (header X-Cache-Hook-Secret = CACHE_HOOK_SECRET)
+Route::prefix('admin')->middleware(['cache.hook', 'throttle:30,1'])->group(function () {
     Route::post('/cache-update', [CacheUpdateController::class, 'updateDailyCache']);
     Route::post('/cache-clear', [CacheUpdateController::class, 'clearDailyCache']);
     Route::get('/cache-stats', [CacheUpdateController::class, 'getCacheStats']);

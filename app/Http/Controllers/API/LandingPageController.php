@@ -20,24 +20,23 @@ class LandingPageController extends BaseController
         $email = strtolower(trim($request->email));
 
         try {
-            $subscriber = \DB::table('newsletter_subscribers')->where('email', $email)->first();
+            // One response whether or not the address was already subscribed, so the form can't be used to probe emails.
+            $alreadyActive = \DB::table('newsletter_subscribers')->where('email', $email)->where('is_active', true)->exists();
 
-            if ($subscriber && $subscriber->is_active) {
-                return $this->sendResponse([], 'You are already subscribed to our newsletter.');
+            if (!$alreadyActive) {
+                \DB::table('newsletter_subscribers')->upsert(
+                    [[
+                        'email' => $email,
+                        'is_active' => true,
+                        'subscribed_at' => now(),
+                        'unsubscribed_at' => null,
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ]],
+                    ['email'],
+                    ['is_active', 'subscribed_at', 'unsubscribed_at', 'updated_at'],
+                );
             }
-
-            \DB::table('newsletter_subscribers')->upsert(
-                [[
-                    'email' => $email,
-                    'is_active' => true,
-                    'subscribed_at' => now(),
-                    'unsubscribed_at' => null,
-                    'created_at' => now(),
-                    'updated_at' => now(),
-                ]],
-                ['email'],
-                ['is_active', 'subscribed_at', 'unsubscribed_at', 'updated_at'],
-            );
 
             return $this->sendResponse([], 'Successfully subscribed to our newsletter!');
         } catch (\Exception $e) {

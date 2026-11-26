@@ -57,35 +57,6 @@ class FinancialRatioController extends Controller
     }
 
     /**
-     * Clear metadata cache
-     *
-     * POST /api/ratios/clear-cache
-     *
-     * Useful when ratio definitions are updated
-     */
-    public function clearCache(): JsonResponse
-    {
-        try {
-            Cache::forget('financial_ratio_metadata');
-
-            return response()->json([
-                'success' => true,
-                'message' => 'Ratio metadata cache cleared successfully'
-            ]);
-
-        } catch (\Exception $e) {
-            Log::error('Failed to clear ratio metadata cache', [
-                'error' => $e->getMessage()
-            ]);
-
-            return response()->json([
-                'success' => false,
-                'message' => 'Failed to clear cache'
-            ], 500);
-        }
-    }
-
-    /**
      * Get ratios for a specific category
      *
      * GET /api/ratios/category/{categoryName}
