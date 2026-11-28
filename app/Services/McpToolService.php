@@ -9,7 +9,6 @@ use App\Http\Controllers\API\FIPILIPITradingController;
 use App\Http\Controllers\API\IndexController;
 use App\Http\Controllers\API\RecentEarningsController;
 use App\Http\Controllers\API\SectorController;
-use App\Http\Controllers\API\SectorFundamentalsController;
 use App\Http\Controllers\API\StockController;
 use App\Http\Controllers\API\StocksMomentumController;
 use App\Http\Controllers\API\UinSettlementController;
@@ -42,16 +41,12 @@ class McpToolService
 
     private const KNOWLEDGE_TOPIC = ['type' => 'string', 'enum' => self::KNOWLEDGE_TOPICS, 'description' => 'characteristics (cyclical, capital intensive…), business_model (what it sells, products, how it earns), revenue_driver, cost_driver, demand_driver, supply_chain (inputs, suppliers, customers, logistics), competition (structural edges vs peers, entry barriers), financing (debt, interest rates), macro (rates, PKR, inflation, fiscal policy), geopolitics, commodity (how a commodity price reaches companies), regulation, risk, valuation, technical (chart and trading concepts), concept'];
 
-    private const SECTOR_DATA_MONTHS = 13;
-
-    private const PKT_FISCAL_YEAR_START_MONTH = 7;
-
     private const SOURCE_MAX_CHARS = 50000;
 
     // Matches the bot's RESEARCH_MAX_AGE_DAYS, so research the nightly cleanup has not yet removed is still hidden.
     private const RESEARCH_MAX_AGE_DAYS = 120;
 
-    public function __construct(private JournalService $journal)
+    public function __construct(private JournalService $journal, private SectorMonthlyDataService $sectorData)
     {
     }
 
@@ -81,7 +76,10 @@ class McpToolService
             'get_index_constituents' => 'getIndexConstituents',
             'get_financial_statements' => 'getFinancialStatements',
             'get_earnings_growth' => 'getEarningsGrowth',
-            'get_sector_fundamentals' => 'getSectorFundamentals',
+            'get_auto_sales' => 'getAutoSales',
+            'get_cement_dispatches' => 'getCementDispatches',
+            'get_fertilizer_offtake' => 'getFertilizerOfftake',
+            'get_omc_fuel_sales' => 'getOmcFuelSales',
             'get_price_history' => 'getPriceHistory',
             'get_indicators' => 'getIndicators',
             'get_signals' => 'getSignals',
@@ -207,22 +205,7 @@ class McpToolService
                     ],
                 ],
             ],
-            [
-                'name' => 'get_sector_fundamentals',
-                'description' => 'Monthly industry data for a sector: production, sales, dispatches, offtake and similar volumes (e.g. cement dispatches, petroleum product sales, car sales, urea/DAP offtake), split by dimensions such as company, product, region or plant; the dimension keys differ per sector. Call without sector to list the sectors that have data. With sector it returns the available dimensions and values, then the matching series rows: values for the latest months plus, per row, the latest month with MoM %, YoY % (same month last year) and fiscal-year-to-date (July-June) vs the same months last year. A dimension value of TOTAL is the sum across that dimension (company TOTAL = the industry). This is reported volume data, the earliest hard evidence of how a quarter is going before results.',
-                'annotations' => ['readOnlyHint' => true, 'openWorldHint' => false],
-                'inputSchema' => [
-                    'type' => 'object',
-                    'properties' => [
-                        'sector' => ['type' => 'string', 'description' => 'Sector name (case-insensitive, substring ok) or sector UUID. Omit to list sectors with data.'],
-                        'filters' => ['type' => 'object', 'additionalProperties' => ['type' => 'string'], 'description' => 'Dimension key → value, keys and values from the dimensions list, e.g. {"company": "LUCK", "region": "North"}'],
-                        'start_month' => ['type' => 'string', 'description' => 'Mon-YY, e.g. Jul-25. Defaults to the latest months'],
-                        'end_month' => ['type' => 'string', 'description' => 'Mon-YY'],
-                        'months' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 60, 'default' => self::SECTOR_DATA_MONTHS, 'description' => 'How many latest periods of values to return when start_month is not given'],
-                        'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 300, 'default' => 50, 'description' => 'Rows, largest latest value first'],
-                    ],
-                ],
-            ],
+            ...$this->sectorMonthlyDefinitions(),
             [
                 'name' => 'get_price_history',
                 'description' => 'Daily OHLCV price history for one stock by symbol, ascending by date. Amounts in PKR.',
@@ -558,154 +541,96 @@ class McpToolService
         ];
     }
 
-    private function getSectorFundamentals(array $args): array
+    private function sectorMonthlyDefinitions(): array
     {
-        if (empty($args['sector'])) {
-            $sectors = DB::table('sector_data_points as p')
-                ->join('sectors as s', 's.id', '=', 'p.sector_id')
-                ->groupBy('s.id', 's.name')
-                ->orderBy('s.name')
-                ->get(['s.id', 's.name', DB::raw('count(*) as data_points')]);
-
-            return ['sectors_with_data' => $sectors->all()];
-        }
-
-        $sectorId = $this->resolveSectorId($this->requireString($args, 'sector'));
-        $filters = $args['filters'] ?? [];
-        if (!is_array($filters) || array_filter($filters, fn ($v, $k) => !is_string($k) || !is_string($v), ARRAY_FILTER_USE_BOTH)) {
-            throw new McpToolException('filters must be an object of dimension → value strings');
-        }
-        $start = $this->sectorMonthArg($args, 'start_month');
-        $end = $this->sectorMonthArg($args, 'end_month');
-
-        $controller = app(SectorFundamentalsController::class);
-        $parameters = $this->unwrap($controller->getParameters($sectorId))['parameters'] ?? [];
-        $dimensions = [];
-        foreach ($parameters as $parameter) {
-            $dimensions[$parameter['api_param_name']] = array_values(array_filter(
-                array_column($parameter['values'], 'api_value'),
-                fn ($v) => $v !== 'all'
-            ));
-        }
-        if ($unknown = array_diff(array_map('strtolower', array_keys($filters)), array_keys($dimensions))) {
-            throw new McpToolException('Unknown dimension(s): ' . implode(', ', $unknown) . '. Available: ' . implode(', ', array_keys($dimensions)));
-        }
-
-        // Full history is read so MoM/YoY/FYTD stay available when the returned window is short.
-        $data = $this->unwrap($controller->getData($this->request(['filters' => $filters, 'include_totals' => 1]), $sectorId));
-
-        $labels = $data['periods'] ?? [];
-        if ($start !== null || $end !== null) {
-            $window = array_values(array_filter($labels, function ($label) use ($start, $end) {
-                $index = $this->sectorMonthIndex($label);
-
-                return $index !== null && ($start === null || $index >= $start) && ($end === null || $index <= $end);
-            }));
-        } else {
-            $window = array_slice($labels, -min(max((int) ($args['months'] ?? self::SECTOR_DATA_MONTHS), 1), 60));
-        }
-
-        $rows = [];
-        foreach ($data['data'] ?? [] as $row) {
-            $values = array_map(fn ($p) => $p['value'], $row['periods']);
-            $windowValues = array_intersect_key($values, array_flip($window));
-            if (array_filter($windowValues, fn ($v) => $v !== null) === []) {
-                continue;
-            }
-            $rows[] = [
-                'dimensions' => $row['dimensions'],
-                'latest' => $this->sectorRowStats($values),
-                'values' => $windowValues,
-            ];
-        }
-        usort($rows, fn ($a, $b) => ($b['latest']['value'] ?? -INF) <=> ($a['latest']['value'] ?? -INF));
-        $limit = $this->limit($args, 50, 300);
+        $common = ' Data is read live from AskAnalyst. Each row gives monthly values for the latest months plus `latest`: the latest month with MoM %, YoY % (same month last year) and fiscal-year-to-date (July-June) vs the same months last year. A dimension value of TOTAL is the sum across that dimension. `available` lists the valid values for every filter. This is reported volume data, the earliest hard evidence of how a quarter is going before results.';
+        $company = ['type' => 'string', 'description' => 'Company name or PSX symbol; omit for every company'];
+        $months = ['type' => 'integer', 'minimum' => 1, 'maximum' => SectorMonthlyDataService::MAX_MONTHS, 'default' => SectorMonthlyDataService::DEFAULT_MONTHS, 'description' => 'How many latest months of values to return'];
+        $limit = ['type' => 'integer', 'minimum' => 1, 'maximum' => 300, 'default' => 50, 'description' => 'Rows, largest latest value first'];
+        $readOnly = ['readOnlyHint' => true, 'openWorldHint' => true];
 
         return [
-            'sector' => $data['sector']['name'] ?? null,
-            'dimensions' => $dimensions,
-            'filters_applied' => $data['filters_applied'] ?? [],
-            'fiscal_year' => 'July-June',
-            'periods' => $window,
-            'latest_period_in_data' => end($labels) ?: null,
-            'total_rows' => count($rows),
-            'returned' => min($limit, count($rows)),
-            'rows' => array_slice($rows, 0, $limit),
+            [
+                'name' => 'get_auto_sales',
+                'description' => 'Monthly auto sector sales or production in units (PAMA data) by company and product: cars, SUVs, LCVs, trucks, buses, tractors, motorcycles, 3-wheelers, BEVs; e.g. INDU, HCAR, PSMC, SAZEW, MTL, AGTL, ATLH. Each company has a TOTAL product row; there is no industry total row, so add company TOTAL rows for the industry.' . $common,
+                'annotations' => $readOnly,
+                'inputSchema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'measure' => ['type' => 'string', 'enum' => ['sales', 'production'], 'default' => 'sales'],
+                        'company' => $company,
+                        'category' => ['type' => 'string', 'description' => 'Vehicle category: Car, SUV, LCV, Truck, Bus, Tractor, Bike, 3 Wheeler, BEV; omit for all'],
+                        'months' => $months,
+                        'limit' => $limit,
+                    ],
+                ],
+            ],
+            [
+                'name' => 'get_cement_dispatches',
+                'description' => 'Monthly cement sector data (APCMA) by company and plant with region North/South: dispatches, capacity, utilization % or market share %, for domestic, export or total; e.g. LUCK, BWCL, DGKC, MLCF, FCCL, CHCC, KOHC, PIOC. The TOTAL company row is the industry.' . $common,
+                'annotations' => $readOnly,
+                'inputSchema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'measure' => ['type' => 'string', 'enum' => ['dispatches', 'capacity', 'utilization', 'marketshare'], 'default' => 'dispatches'],
+                        'market' => ['type' => 'string', 'enum' => ['total', 'domestic', 'export'], 'default' => 'total', 'description' => 'Ignored for marketshare, which is domestic only'],
+                        'company' => $company,
+                        'months' => $months,
+                        'limit' => $limit,
+                    ],
+                ],
+            ],
+            [
+                'name' => 'get_fertilizer_offtake',
+                'description' => 'Monthly fertilizer sector data (NFDC) in tonnes by company and product: offtake (sales), production, inventory, import or export of Urea, DAP, NP, CAN, SSP, NPK, SOP, MOP and others; e.g. FFC, EFERT, FATIMA, FFBL, AGL. TOTAL company rows are the industry per product.' . $common,
+                'annotations' => $readOnly,
+                'inputSchema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'measure' => ['type' => 'string', 'enum' => ['offtake', 'production', 'inventory', 'import', 'export'], 'default' => 'offtake'],
+                        'company' => $company,
+                        'product' => ['type' => 'string', 'description' => 'Fertilizer product, e.g. Urea, DAP; omit for all'],
+                        'months' => $months,
+                        'limit' => $limit,
+                    ],
+                ],
+            ],
+            [
+                'name' => 'get_omc_fuel_sales',
+                'description' => 'Monthly oil marketing company (OMC) petroleum product sales in tonnes, or market share %, by company and product: MS (petrol), HSD (diesel), FO (furnace oil), HOBC, E-10, kerosene, LDO, jet fuels; e.g. PSO, APL, WAFI (WEPL), HASCOL (HPL), Cnergyico. TOTAL company rows are the industry per product.' . $common,
+                'annotations' => $readOnly,
+                'inputSchema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'measure' => ['type' => 'string', 'enum' => ['sales', 'marketshare'], 'default' => 'sales'],
+                        'company' => $company,
+                        'product' => ['type' => 'string', 'description' => 'Petroleum product, e.g. MS, HSD, FO; omit for all'],
+                        'months' => $months,
+                        'limit' => $limit,
+                    ],
+                ],
+            ],
         ];
     }
 
-    private function sectorRowStats(array $values): array
+    private function getAutoSales(array $args): array
     {
-        $byMonth = [];
-        foreach ($values as $label => $value) {
-            $index = $this->sectorMonthIndex((string) $label);
-            if ($index !== null && $value !== null) {
-                $byMonth[$index] = $value;
-            }
-        }
-        if ($byMonth === []) {
-            return ['period' => null, 'value' => null];
-        }
-
-        $latest = max(array_keys($byMonth));
-        $fyStart = $latest - (($latest % 12) + 1 - self::PKT_FISCAL_YEAR_START_MONTH + 12) % 12;
-        $fytd = $this->sumMonths($byMonth, $fyStart, $latest);
-        $fytdPrior = $this->sumMonths($byMonth, $fyStart - 12, $latest - 12);
-
-        return [
-            'period' => \DateTime::createFromFormat('!Y-n', intdiv($latest, 12) . '-' . ($latest % 12 + 1))->format('M-y'),
-            'value' => $byMonth[$latest],
-            'mom_pct' => $this->pctChange($byMonth[$latest], $byMonth[$latest - 1] ?? null),
-            'yoy_pct' => $this->pctChange($byMonth[$latest], $byMonth[$latest - 12] ?? null),
-            'fytd' => $fytd,
-            'fytd_prior_year' => $fytdPrior,
-            'fytd_yoy_pct' => $this->pctChange($fytd, $fytdPrior),
-        ];
+        return $this->sectorData->get('autos', $args);
     }
 
-    private function sumMonths(array $byMonth, int $from, int $to): ?float
+    private function getCementDispatches(array $args): array
     {
-        $sum = 0.0;
-        for ($i = $from; $i <= $to; $i++) {
-            if (!isset($byMonth[$i])) {
-                return null;
-            }
-            $sum += $byMonth[$i];
-        }
-
-        return $sum;
+        return $this->sectorData->get('cement', $args);
     }
 
-    private function pctChange(?float $current, ?float $previous): ?float
+    private function getFertilizerOfftake(array $args): array
     {
-        if ($current === null || $previous === null || $previous == 0.0) {
-            return null;
-        }
-
-        return round(($current - $previous) / abs($previous) * 100, 1);
+        return $this->sectorData->get('fertilizer', $args);
     }
 
-    private function sectorMonthArg(array $args, string $key): ?int
+    private function getOmcFuelSales(array $args): array
     {
-        if (empty($args[$key])) {
-            return null;
-        }
-        $index = $this->sectorMonthIndex((string) $args[$key]);
-        if ($index === null) {
-            throw new McpToolException("{$key} must be Mon-YY, e.g. Jul-25");
-        }
-
-        return $index;
-    }
-
-    private function sectorMonthIndex(string $label): ?int
-    {
-        if (!preg_match('/^[A-Za-z]{3}-\d{2}$/', $label)) {
-            return null;
-        }
-        $date = \DateTime::createFromFormat('!M-y', $label);
-
-        return $date ? (int) $date->format('Y') * 12 + (int) $date->format('n') - 1 : null;
+        return $this->sectorData->get('omc', $args);
     }
 
     private function getPriceHistory(array $args): array
