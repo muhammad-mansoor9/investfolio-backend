@@ -10,7 +10,8 @@ use Illuminate\Support\Facades\Log;
 use Throwable;
 
 // POST config('paddle.webhook_path'): Paddle's notification destination. Every event is stored before it is
-// processed; a non-2xx answer makes Paddle retry the delivery.
+// processed. Paddle expects a 200 within 5 seconds and retries anything else (sandbox: 3 attempts within minutes;
+// live: up to 60 over about 2 days), and paddle:reconcile retries failed events as well.
 class WebhookController
 {
     public function __construct(private WebhookProcessor $processor, private PaddleSync $sync) {}

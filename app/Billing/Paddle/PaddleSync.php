@@ -127,8 +127,7 @@ class PaddleSync
 
             $totals = $entity['details']['totals'] ?? [];
 
-            $transaction ??= new PaddleTransaction(['paddle_transaction_id' => $id]);
-            $transaction->fill([
+            $values = [
                 'user_id' => $user?->getKey(),
                 'paddle_subscription_id' => $subscriptionId,
                 'paddle_customer_id' => $entity['customer_id'] ?? null,
@@ -145,7 +144,17 @@ class PaddleSync
                 'billed_at' => $this->date($entity['billed_at'] ?? $entity['updated_at'] ?? $entity['created_at'] ?? null),
                 'period_starts_at' => $this->date($entity['billing_period']['starts_at'] ?? null),
                 'period_ends_at' => $this->date($entity['billing_period']['ends_at'] ?? null),
-            ]);
+            ];
+
+            // Transactions carry no version: a transaction.paid delivered after transaction.completed may lack the
+            // subscription_id, invoice number or billing period Paddle adds while processing it. A missing value
+            // never erases a stored one (a later refund still finds the subscription to cancel).
+            if ($transaction) {
+                $values = array_filter($values, fn ($value, $column) => $value !== null || $transaction->{$column} === null, ARRAY_FILTER_USE_BOTH);
+            }
+
+            $transaction ??= new PaddleTransaction(['paddle_transaction_id' => $id]);
+            $transaction->fill($values);
             $transaction->recalculate();
             $transaction->save();
 
