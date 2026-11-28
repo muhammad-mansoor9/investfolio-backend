@@ -3,7 +3,7 @@
 use App\Auth\AuthenticationHooks;
 use App\Models\User;
 
-// Shared Authentication module (app/Authentication, the same in every app; see its README.md). Only this file and
+// Shared Authentication module (package mansoor/laravel-shared; see its docs/authentication.md). Only this file and
 // App\Auth\AuthenticationHooks are Investfolio's.
 return [
     'user_model' => User::class,
@@ -57,7 +57,7 @@ return [
         'max_per_hour' => 5,
     ],
 
-    // SMS: twilio, log (development), array (tests), or a custom driver ('class' => an App\Authentication\Sms\SmsSender).
+    // SMS: twilio, log (development), array (tests), or a custom driver ('class' => an Mansoor\Shared\Authentication\Sms\SmsSender).
     'sms' => [
         'driver' => env('AUTH_SMS_DRIVER', 'log'),
         'drivers' => [

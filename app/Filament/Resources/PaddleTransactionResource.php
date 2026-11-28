@@ -2,7 +2,6 @@
 
 namespace App\Filament\Resources;
 
-use App\Billing\Paddle\Models\PaddleTransaction;
 use App\Filament\Concerns\BelongsToAdminModule;
 use App\Filament\Resources\PaddleTransactionResource\Pages;
 use App\Support\AdminModules;
@@ -11,6 +10,7 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Mansoor\Shared\Billing\Paddle\Models\PaddleTransaction;
 
 // Read-only: Paddle charges, failed charges, refunds and chargebacks as Paddle reported them.
 class PaddleTransactionResource extends Resource

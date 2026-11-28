@@ -10,7 +10,7 @@ use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\HasApiTokens;
-use App\Authentication\HasAuthentication;
+use Mansoor\Shared\Authentication\HasAuthentication;
 
 class User extends Authenticatable
 {

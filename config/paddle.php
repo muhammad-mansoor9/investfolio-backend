@@ -3,7 +3,7 @@
 use App\Billing\PaddleHooks;
 use App\Models\User;
 
-// Paddle Billing (app/Billing/Paddle, the same in every app). Only `hooks` and `webhook_path` differ per app.
+// Paddle Billing (package mansoor/laravel-shared). Only `hooks` and `webhook_path` differ per app.
 return [
     // sandbox | production: must match the API key, the client-side token and the webhook secret.
     'environment' => env('PADDLE_ENVIRONMENT', 'sandbox'),

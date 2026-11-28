@@ -1,7 +1,9 @@
 <?php
 
+use App\Http\Controllers\API\AiSettingsController;
 use App\Http\Controllers\API\AnalystTargetController;
 use App\Http\Controllers\API\AuthController;
+use App\Http\Controllers\API\BillingController;
 use App\Http\Controllers\API\BoardMeetingController;
 use App\Http\Controllers\API\BrokerResearchController;
 use App\Http\Controllers\API\CacheUpdateController;
@@ -14,11 +16,14 @@ use App\Http\Controllers\API\FIPILIPITradingController;
 use App\Http\Controllers\API\IndexController;
 use App\Http\Controllers\API\InsiderTradingController;
 use App\Http\Controllers\API\JournalController;
-use App\Http\Controllers\API\AiSettingsController;
 use App\Http\Controllers\API\LandingPageController;
 use App\Http\Controllers\API\LatestResultsController;
+use App\Http\Controllers\API\MarketIntelligenceController;
+use App\Http\Controllers\API\McpConnectionController;
+use App\Http\Controllers\API\McpOAuthController;
 use App\Http\Controllers\API\PEAnalysisController;
 use App\Http\Controllers\API\PerformanceAnalysisController;
+use App\Http\Controllers\API\PlanController;
 use App\Http\Controllers\API\RecentEarningsController;
 use App\Http\Controllers\API\RevenueRankingController;
 use App\Http\Controllers\API\SectorController;
@@ -35,11 +40,6 @@ use App\Http\Controllers\API\ValuationController;
 use App\Http\Controllers\API\VolumeAnalysisController;
 use App\Http\Controllers\API\VolumeController;
 use App\Http\Controllers\API\VolumeHistoryController;
-use App\Http\Controllers\API\MarketIntelligenceController;
-use App\Http\Controllers\API\McpConnectionController;
-use App\Http\Controllers\API\McpOAuthController;
-use App\Http\Controllers\API\BillingController;
-use App\Http\Controllers\API\PlanController;
 use Illuminate\Support\Facades\Route;
 
 // Auth — public
@@ -175,7 +175,7 @@ Route::get('/broker-research', [BrokerResearchController::class, 'getBrokerResea
 Route::get('oauth/clients/{id}', [McpOAuthController::class, 'showClient']);
 
 // Plans (public, for the pricing page). The Paddle webhook (POST /api/paddle/webhook) is registered by
-// App\Billing\Paddle\PaddleServiceProvider from config/paddle.php.
+// Mansoor\Shared\Billing\Paddle\PaddleServiceProvider from config/paddle.php.
 Route::get('plans', [PlanController::class, 'index']);
 
 // Valuation calculator — public calculate, authenticated save/retrieve/delete

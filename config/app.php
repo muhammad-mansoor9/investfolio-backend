@@ -197,8 +197,6 @@ return [
         App\Providers\EventServiceProvider::class,
         App\Providers\RouteServiceProvider::class,
         App\Providers\Filament\AdminPanelProvider::class,
-        App\Billing\Paddle\PaddleServiceProvider::class,
-        App\Authentication\AuthenticationServiceProvider::class,
 
     ],
 

@@ -2,10 +2,6 @@
 
 namespace Tests\Feature\Billing;
 
-use App\Billing\Paddle\Models\PaddleSubscription;
-use App\Billing\Paddle\Models\PaddleTransaction;
-use App\Billing\Paddle\Models\PaddleWebhookEvent;
-use App\Billing\Paddle\WebhookSignature;
 use App\Filament\Resources\PaddleSubscriptionResource\Pages\ListPaddleSubscriptions;
 use App\Models\Admin;
 use App\Models\AdminRole;
@@ -21,9 +17,13 @@ use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Laravel\Sanctum\Sanctum;
 use Livewire\Livewire;
+use Mansoor\Shared\Billing\Paddle\Models\PaddleSubscription;
+use Mansoor\Shared\Billing\Paddle\Models\PaddleTransaction;
+use Mansoor\Shared\Billing\Paddle\Models\PaddleWebhookEvent;
+use Mansoor\Shared\Billing\Paddle\WebhookSignature;
 use Tests\TestCase;
 
-// The shared Paddle module (app/Billing/Paddle) with PSX's adapter (App\Billing\PaddleHooks): the same scenarios as
+// The shared Paddle module (package mansoor/laravel-shared) with PSX's adapter (App\Billing\PaddleHooks): the same scenarios as
 // LeadGen's PaddleBillingTest. Paddle's API is faked; any request that is not faked fails the test.
 class PaddleBillingTest extends TestCase
 {

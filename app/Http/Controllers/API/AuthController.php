@@ -2,12 +2,6 @@
 
 namespace App\Http\Controllers\API;
 
-use App\Authentication\Accounts;
-use App\Authentication\AuthFailure;
-use App\Authentication\Google\GoogleAccounts;
-use App\Authentication\Google\GoogleOAuth;
-use App\Authentication\Passwords;
-use App\Authentication\Verification\EmailLinks;
 use App\Models\User;
 use App\Services\EntitlementService;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -16,9 +10,15 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
+use Mansoor\Shared\Authentication\Accounts;
+use Mansoor\Shared\Authentication\AuthFailure;
+use Mansoor\Shared\Authentication\Google\GoogleAccounts;
+use Mansoor\Shared\Authentication\Google\GoogleOAuth;
+use Mansoor\Shared\Authentication\Passwords;
+use Mansoor\Shared\Authentication\Verification\EmailLinks;
 
 // Investfolio's auth endpoints. The rules (email lookup, password checks, Google linking, reset, verification
-// links, the emails) are the shared Authentication module's (app/Authentication, config/authentication.php,
+// links, the emails) are the shared Authentication module's (package mansoor/laravel-shared, config/authentication.php,
 // App\Auth\AuthenticationHooks); this controller keeps the routes, the JSON and the Sanctum web tokens.
 class AuthController extends BaseController
 {

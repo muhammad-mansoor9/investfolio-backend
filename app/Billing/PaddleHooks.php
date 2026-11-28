@@ -2,11 +2,6 @@
 
 namespace App\Billing;
 
-use App\Billing\Paddle\BillingException;
-use App\Billing\Paddle\BillingHooks;
-use App\Billing\Paddle\Models\PaddleSubscription;
-use App\Billing\Paddle\Models\PaddleTransaction;
-use App\Billing\Paddle\PaddleBilling;
 use App\Models\SubscriptionPlan;
 use App\Models\SubscriptionPlanPrice;
 use App\Models\User;
@@ -14,6 +9,11 @@ use App\Models\UserSubscription;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Mansoor\Shared\Billing\Paddle\BillingException;
+use Mansoor\Shared\Billing\Paddle\BillingHooks;
+use Mansoor\Shared\Billing\Paddle\Models\PaddleSubscription;
+use Mansoor\Shared\Billing\Paddle\Models\PaddleTransaction;
+use Mansoor\Shared\Billing\Paddle\PaddleBilling;
 use UnexpectedValueException;
 
 // PSX's side of Paddle Billing: Paddle prices are subscription_plan_prices.paddle_price_id, and the user's single

@@ -2,18 +2,18 @@
 
 namespace App\Http\Controllers\API;
 
-use App\Billing\Paddle\BillingException;
-use App\Billing\Paddle\Models\PaddleTransaction;
-use App\Billing\Paddle\PaddleBilling;
-use App\Billing\Paddle\PaddleException;
 use App\Models\SubscriptionPlanPrice;
 use App\Models\User;
 use App\Services\EntitlementService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
+use Mansoor\Shared\Billing\Paddle\BillingException;
+use Mansoor\Shared\Billing\Paddle\Models\PaddleTransaction;
+use Mansoor\Shared\Billing\Paddle\PaddleBilling;
+use Mansoor\Shared\Billing\Paddle\PaddleException;
 
-// The user's Paddle subscription, through the shared module (app/Billing/Paddle). Every change applies Paddle's
+// The user's Paddle subscription, through the shared module (package mansoor/laravel-shared). Every change applies Paddle's
 // answer right away, so responses show the new state before the webhook arrives.
 class BillingController extends BaseController
 {

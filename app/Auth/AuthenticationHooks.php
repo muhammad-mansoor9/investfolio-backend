@@ -2,16 +2,16 @@
 
 namespace App\Auth;
 
-use App\Authentication\Accounts;
-use App\Authentication\AuthenticationHooks as Hooks;
-use App\Authentication\Google\GoogleIdentity;
 use App\Http\Controllers\API\AuthController;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Notifications\Messages\MailMessage;
 use Laravel\Sanctum\PersonalAccessToken;
+use Mansoor\Shared\Authentication\Accounts;
+use Mansoor\Shared\Authentication\AuthenticationHooks as Hooks;
+use Mansoor\Shared\Authentication\Google\GoogleIdentity;
 
-// Investfolio's side of the shared Authentication module (app/Authentication): Sanctum web tokens (psx-web) next
+// Investfolio's side of the shared Authentication module (package mansoor/laravel-shared): Sanctum web tokens (psx-web) next
 // to MCP connection tokens (mcp:*), a single name column, image and provider.
 class AuthenticationHooks implements Hooks
 {

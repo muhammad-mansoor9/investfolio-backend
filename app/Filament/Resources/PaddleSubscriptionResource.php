@@ -2,9 +2,6 @@
 
 namespace App\Filament\Resources;
 
-use App\Billing\Paddle\Models\PaddleSubscription;
-use App\Billing\Paddle\PaddleClient;
-use App\Billing\Paddle\PaddleSync;
 use App\Filament\Concerns\BelongsToAdminModule;
 use App\Filament\Resources\PaddleSubscriptionResource\Pages;
 use App\Models\SubscriptionPlanPrice;
@@ -17,9 +14,12 @@ use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Mansoor\Shared\Billing\Paddle\Models\PaddleSubscription;
+use Mansoor\Shared\Billing\Paddle\PaddleClient;
+use Mansoor\Shared\Billing\Paddle\PaddleSync;
 use Throwable;
 
-// Read-only mirror of Paddle's subscriptions (app/Billing/Paddle). Changes are made in Paddle; "Sync from Paddle"
+// Read-only mirror of Paddle's subscriptions (package mansoor/laravel-shared). Changes are made in Paddle; "Sync from Paddle"
 // re-reads one when a webhook was missed.
 class PaddleSubscriptionResource extends Resource
 {

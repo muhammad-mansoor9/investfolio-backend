@@ -2,7 +2,6 @@
 
 namespace App\Filament\Resources;
 
-use App\Billing\Paddle\Models\PaddleWebhookEvent;
 use App\Filament\Concerns\BelongsToAdminModule;
 use App\Filament\Resources\PaddleWebhookEventResource\Pages;
 use App\Support\AdminModules;
@@ -15,6 +14,7 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Support\HtmlString;
+use Mansoor\Shared\Billing\Paddle\Models\PaddleWebhookEvent;
 
 // Read-only: failed events are retried by Paddle and by paddle:reconcile (hourly), never from here.
 class PaddleWebhookEventResource extends Resource

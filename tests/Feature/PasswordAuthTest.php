@@ -2,8 +2,6 @@
 
 namespace Tests\Feature;
 
-use App\Authentication\Notifications\ResetPassword;
-use App\Authentication\Notifications\VerifyEmailLink;
 use App\Models\SubscriptionPlan;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
@@ -11,6 +9,8 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Str;
+use Mansoor\Shared\Authentication\Notifications\ResetPassword;
+use Mansoor\Shared\Authentication\Notifications\VerifyEmailLink;
 use Tests\TestCase;
 
 // Email + password sign-in, reset and verification through the shared Authentication module.

@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "2d696350f57cd2be683153245d41ff7c",
+    "content-hash": "3db0acda8869bdff1cdc7e024d7afd3c",
     "packages": [
         {
             "name": "anourvalar/eloquent-serialize",
@@ -3716,6 +3716,50 @@
                 }
             ],
             "time": "2026-10-21T01:43:35+00:00"
+        },
+        {
+            "name": "mansoor/laravel-shared",
+            "version": "dev-main",
+            "dist": {
+                "type": "path",
+                "url": "../../shared/laravel-shared",
+                "reference": "74f999f654366b3cd758074a8100ff8be2ed7a62"
+            },
+            "require": {
+                "illuminate/auth": "^10.0|^11.0|^12.0|^13.0",
+                "illuminate/console": "^10.0|^11.0|^12.0|^13.0",
+                "illuminate/database": "^10.0|^11.0|^12.0|^13.0",
+                "illuminate/http": "^10.0|^11.0|^12.0|^13.0",
+                "illuminate/notifications": "^10.0|^11.0|^12.0|^13.0",
+                "illuminate/routing": "^10.0|^11.0|^12.0|^13.0",
+                "illuminate/support": "^10.0|^11.0|^12.0|^13.0",
+                "illuminate/validation": "^10.0|^11.0|^12.0|^13.0",
+                "php": "^8.1"
+            },
+            "suggest": {
+                "laravel/socialite": "Google sign-in by redirect (Authentication\\Google\\GoogleOAuth)"
+            },
+            "type": "library",
+            "extra": {
+                "laravel": {
+                    "providers": [
+                        "Mansoor\\Shared\\Authentication\\AuthenticationServiceProvider",
+                        "Mansoor\\Shared\\Billing\\Paddle\\PaddleServiceProvider"
+                    ]
+                }
+            },
+            "autoload": {
+                "psr-4": {
+                    "Mansoor\\Shared\\": "src/"
+                }
+            },
+            "license": [
+                "proprietary"
+            ],
+            "description": "Shared Laravel modules: Authentication (email, phone, SMS codes, Google, recovery, mobile account API) and Paddle Billing.",
+            "transport-options": {
+                "relative": true
+            }
         },
         {
             "name": "masterminds/html5",
@@ -10992,7 +11036,9 @@
     ],
     "aliases": [],
     "minimum-stability": "stable",
-    "stability-flags": {},
+    "stability-flags": {
+        "mansoor/laravel-shared": 20
+    },
     "prefer-stable": true,
     "prefer-lowest": false,
     "platform": {
