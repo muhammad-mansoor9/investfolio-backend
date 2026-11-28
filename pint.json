@@ -1,6 +1,7 @@
 {
     "preset": "laravel",
     "exclude": [
-        "app/Billing/Paddle"
+        "app/Billing/Paddle",
+        "app/Authentication"
     ]
 }

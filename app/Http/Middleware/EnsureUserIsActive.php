@@ -13,7 +13,8 @@ class EnsureUserIsActive
         $user = $request->user();
 
         if ($user && !$user->is_active) {
-            $user->tokens()->where('name', 'psx-web')->delete();
+            // Web and mobile sessions end; MCP connections (mcp:*) stay revocable from the MCP page.
+            $user->tokens()->whereIn('name', ['psx-web', 'psx-mobile'])->delete();
 
             return response()->json(['success' => false, 'message' => 'Account is deactivated.'], 403);
         }

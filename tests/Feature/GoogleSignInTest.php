@@ -53,7 +53,7 @@ class GoogleSignInTest extends TestCase
 
     private function googleCallback(string $state = 'state-123')
     {
-        return $this->withUnencryptedCookie('google_oauth_state', 'state-123')
+        return $this->withUnencryptedCookie('google_oauth_state', json_encode(['state' => 'state-123']))
             ->get('/api/auth/google/callback?state='.$state.'&code=google-code');
     }
 
@@ -69,7 +69,8 @@ class GoogleSignInTest extends TestCase
         $this->assertSame('/api/auth/google', $cookie->getPath());
 
         parse_str((string) parse_url($response->headers->get('Location'), PHP_URL_QUERY), $query);
-        $this->assertSame($cookie->getValue(), $query['state'] ?? null);
+        // The cookie carries the state (and the app's context) as JSON (shared module, GoogleOAuth).
+        $this->assertSame(json_decode($cookie->getValue(), true)['state'] ?? null, $query['state'] ?? null);
 
         $plain = collect($this->get('http://api.example.test/api/auth/google/redirect')->headers->getCookies())
             ->firstWhere(fn ($c) => $c->getName() === 'google_oauth_state');

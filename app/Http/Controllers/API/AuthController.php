@@ -2,28 +2,32 @@
 
 namespace App\Http\Controllers\API;
 
+use App\Authentication\Accounts;
+use App\Authentication\AuthFailure;
+use App\Authentication\Google\GoogleAccounts;
+use App\Authentication\Google\GoogleOAuth;
+use App\Authentication\Passwords;
+use App\Authentication\Verification\EmailLinks;
 use App\Models\User;
-use App\Notifications\VerifyEmail;
 use App\Services\EntitlementService;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Password;
-use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
-use Illuminate\Validation\Rules\Password as PasswordRule;
-use Laravel\Socialite\Facades\Socialite;
 
+// Investfolio's auth endpoints. The rules (email lookup, password checks, Google linking, reset, verification
+// links, the emails) are the shared Authentication module's (app/Authentication, config/authentication.php,
+// App\Auth\AuthenticationHooks); this controller keeps the routes, the JSON and the Sanctum web tokens.
 class AuthController extends BaseController
 {
     // MCP connection tokens (mcp:*) live alongside these and are left alone, except when an account is
     // proven to have been unverified (Google linking or a password reset) and may belong to a squatter.
-    private const WEB_TOKEN = 'psx-web';
+    public const WEB_TOKEN = 'psx-web';
+
+    // Web and mobile (account API) session tokens: what the user lists, revokes and signs out everywhere.
+    private const SESSION_TOKENS = [self::WEB_TOKEN, 'psx-mobile'];
 
     private const MAX_WEB_SESSIONS = 5;
 
@@ -31,14 +35,11 @@ class AuthController extends BaseController
 
     private const GOOGLE_CODE_TTL_SECONDS = 60;
 
-    private const GOOGLE_STATE_COOKIE = 'google_oauth_state';
+    public function __construct(private Accounts $accounts) {}
 
-    // Checked when the user doesn't exist so a failed login takes as long as a wrong password.
-    private const DUMMY_PASSWORD_HASH = '$2y$10$KuvpUGDpTWChtSaWrCBBpuPbUXNGlR4F8d1ZL40T9Ll53bRfN8s/m';
-
-    public function register(Request $request): JsonResponse
+    public function register(Request $request, EmailLinks $verification): JsonResponse
     {
-        $request->merge(['email' => self::normalizeEmail($request->input('email'))]);
+        $request->merge(['email' => Accounts::normalizeEmail($request->input('email'))]);
 
         $data = $request->validate([
             'name'     => 'required|string|max:150',
@@ -47,12 +48,12 @@ class AuthController extends BaseController
                 'email',
                 'max:255',
                 function (string $attribute, mixed $value, \Closure $fail) {
-                    if (is_string($value) && self::findByEmail($value)) {
+                    if (is_string($value) && $this->accounts->emailTaken($value)) {
                         $fail('The email has already been taken.');
                     }
                 },
             ],
-            'password' => ['required', 'string', 'confirmed', ...self::passwordRules()],
+            'password' => ['required', 'string', 'confirmed', ...Accounts::passwordRules()],
         ]);
 
         try {
@@ -67,102 +68,65 @@ class AuthController extends BaseController
             return $this->validationErrorResponse(['email' => ['The email has already been taken.']]);
         }
 
-        $this->sendVerificationEmail($user);
+        $verification->send($user);
         $user->refresh();
 
         return response()->json([
             'success' => true,
             'message' => 'Account created. Check your inbox to verify your email address.',
-            'data'    => ['user' => $this->userPayload($user), 'token' => $this->issueWebToken($user)],
+            'data'    => ['user' => self::userPayload($user), 'token' => $this->issueWebToken($user)],
         ], 201);
     }
 
     public function login(Request $request): JsonResponse
     {
-        $request->merge(['email' => self::normalizeEmail($request->input('email'))]);
+        $request->merge(['email' => Accounts::normalizeEmail($request->input('email'))]);
 
         $data = $request->validate([
             'email'    => 'required|email',
             'password' => 'required|string',
         ]);
 
-        $user = self::findByEmail($data['email']);
-        $passwordMatches = Hash::check($data['password'], $user?->password ?? self::DUMMY_PASSWORD_HASH);
-
-        if (!$user || $user->password === null || !$passwordMatches) {
-            return response()->json(['success' => false, 'message' => 'Invalid credentials.'], 401);
-        }
-
-        if (!$user->is_active) {
-            return response()->json(['success' => false, 'message' => 'Account is deactivated.'], 403);
+        try {
+            $user = $this->accounts->attempt($data['email'], $data['password']);
+        } catch (AuthFailure $e) {
+            return $e->reason === 'account_inactive'
+                ? response()->json(['success' => false, 'message' => 'Account is deactivated.'], 403)
+                : response()->json(['success' => false, 'message' => 'Invalid credentials.'], 401);
         }
 
         return response()->json([
             'success' => true,
             'message' => 'Login successful',
-            'data'    => ['user' => $this->userPayload($user), 'token' => $this->issueWebToken($user)],
+            'data'    => ['user' => self::userPayload($user), 'token' => $this->issueWebToken($user)],
         ]);
     }
 
-    public function googleRedirect(Request $request): RedirectResponse
+    // There is no session: the anti-forgery state is bound to this browser by a short-lived httpOnly cookie
+    // (config authentication.google) and checked in the callback before the code is exchanged.
+    public function googleRedirect(Request $request, GoogleOAuth $google)
     {
-        // There is no session: the anti-forgery state is bound to this browser by a short-lived httpOnly cookie
-        // and checked in the callback before the code is exchanged.
-        $state = Str::random(40);
-
-        return Socialite::driver('google')->stateless()->with(['state' => $state])->redirect()
-            ->withCookie(cookie(self::GOOGLE_STATE_COOKIE, $state, 10, '/api/auth/google', null, $request->isSecure(), true, false, 'lax'));
+        return $google->redirect($request);
     }
 
-    public function googleCallback(Request $request): RedirectResponse
+    public function googleCallback(Request $request, GoogleOAuth $google, GoogleAccounts $accounts): RedirectResponse
     {
-        $expected = (string) $request->cookie(self::GOOGLE_STATE_COOKIE, '');
-        $state = $request->query('state');
-
-        if ($expected === '' || !is_string($state) || !hash_equals($expected, $state)) {
-            Log::warning('Google sign-in failed: missing or mismatched state');
-
-            return $this->redirectToCallback(['error' => 'invalid_state']);
-        }
-
         try {
-            $googleUser = Socialite::driver('google')->stateless()->user();
-        } catch (\Throwable $e) {
-            Log::warning('Google sign-in failed', ['error' => $e->getMessage()]);
-
-            return $this->redirectToCallback(['error' => 'google_failed']);
-        }
-
-        $email = self::normalizeEmail($googleUser->getEmail());
-
-        if (!$email || !Arr::get($googleUser->user, 'email_verified')) {
-            return $this->redirectToCallback(['error' => 'email_unverified']);
-        }
-
-        $user = User::where('google_id', $googleUser->getId())->first() ?? self::findByEmail($email);
-
-        if ($user && !$user->is_active) {
-            return $this->redirectToCallback(['error' => 'account_deactivated']);
-        }
-
-        if ($user) {
-            $this->linkGoogleAccount($user, $googleUser->getId(), $googleUser->getAvatar());
-        } else {
-            $user = User::create([
-                'name'              => Str::limit($googleUser->getName() ?: Str::before($email, '@'), 150, ''),
-                'email'             => $email,
-                'google_id'         => $googleUser->getId(),
-                'provider'          => 'google',
-                'image'             => $googleUser->getAvatar(),
-                'is_active'         => true,
-                'email_verified_at' => now(),
-            ]);
+            [$identity] = $google->callback($request);
+            [$user] = $accounts->resolve($identity);
+        } catch (AuthFailure $e) {
+            return $this->redirectToCallback($request, $google, ['error' => match ($e->reason) {
+                'invalid_state'      => 'invalid_state',
+                'email_not_verified' => 'email_unverified',
+                'account_inactive'   => 'account_deactivated',
+                default              => 'google_failed',
+            }]);
         }
 
         $code = Str::random(64);
         Cache::put(self::googleCodeKey($code), $user->id, self::GOOGLE_CODE_TTL_SECONDS);
 
-        return $this->redirectToCallback(['code' => $code]);
+        return $this->redirectToCallback($request, $google, ['code' => $code]);
     }
 
     public function googleExchange(Request $request): JsonResponse
@@ -186,35 +150,16 @@ class AuthController extends BaseController
         return response()->json([
             'success' => true,
             'message' => 'Login successful',
-            'data'    => ['user' => $this->userPayload($user), 'token' => $this->issueWebToken($user)],
+            'data'    => ['user' => self::userPayload($user), 'token' => $this->issueWebToken($user)],
         ]);
     }
 
-    public function verifyEmail(Request $request, string $id, string $hash): RedirectResponse
+    public function verifyEmail(Request $request, EmailLinks $verification, string $id, string $hash): RedirectResponse
     {
-        // Signed relative to the path: behind a TLS-terminating proxy the request scheme/host differ from APP_URL.
-        if (!URL::hasCorrectSignature($request, false)) {
-            return $this->redirectToVerifyPage('invalid');
-        }
-
-        if (!URL::signatureHasNotExpired($request)) {
-            return $this->redirectToVerifyPage('expired');
-        }
-
-        $user = User::find($id);
-
-        if (!$user || !hash_equals(sha1($user->email), $hash)) {
-            return $this->redirectToVerifyPage('invalid');
-        }
-
-        if ($user->email_verified_at === null) {
-            $user->forceFill(['email_verified_at' => now()])->save();
-        }
-
-        return $this->redirectToVerifyPage('verified');
+        return $this->redirectToVerifyPage($verification->verify($request, $id, $hash));
     }
 
-    public function resendVerification(Request $request): JsonResponse
+    public function resendVerification(Request $request, EmailLinks $verification): JsonResponse
     {
         $user = $request->user();
 
@@ -222,72 +167,46 @@ class AuthController extends BaseController
             return response()->json(['success' => true, 'message' => 'Your email address is already verified.']);
         }
 
-        if (!$this->sendVerificationEmail($user)) {
+        if (!$verification->send($user)) {
             return response()->json(['success' => false, 'message' => 'We could not send the email right now. Please try again shortly.'], 503);
         }
 
         return response()->json(['success' => true, 'message' => 'Verification email sent.']);
     }
 
-    public function forgotPassword(Request $request): JsonResponse
+    // Always the same answer, sent after the response (Passwords::sendResetLink), so it reveals no accounts.
+    public function forgotPassword(Request $request, Passwords $passwords): JsonResponse
     {
-        $request->merge(['email' => self::normalizeEmail($request->input('email'))]);
+        $request->merge(['email' => Accounts::normalizeEmail($request->input('email'))]);
         $data = $request->validate(['email' => 'required|email']);
 
-        $user = self::findByEmail($data['email']);
-
-        // Sent after the response so existing and unknown emails take equally long to answer.
-        if ($user) {
-            dispatch(function () use ($user) {
-                try {
-                    Password::sendResetLink(['email' => $user->email]);
-                } catch (\Throwable $e) {
-                    Log::error('Password reset email failed', ['user_id' => $user->id, 'error' => $e->getMessage()]);
-                }
-            })->afterResponse();
-        }
+        $passwords->sendResetLink($data['email']);
 
         return response()->json(['success' => true, 'message' => 'If that email exists, a reset link has been sent.']);
     }
 
-    public function resetPassword(Request $request): JsonResponse
+    // An unknown email and a bad token fail alike. The reset also proves the address; an account that was
+    // unverified loses every token, MCP ones included (AuthenticationHooks::signOutEverywhere).
+    public function resetPassword(Request $request, Passwords $passwords): JsonResponse
     {
         $data = $request->validate([
             'token'    => 'required|string',
             'email'    => 'required|email',
-            'password' => ['required', 'string', 'confirmed', ...self::passwordRules()],
+            'password' => ['required', 'string', 'confirmed', ...Accounts::passwordRules()],
         ]);
 
-        $email = self::findByEmail($data['email'])?->email ?? $data['email'];
-
-        $status = Password::reset(
-            ['email' => $email] + $request->only('password', 'password_confirmation', 'token'),
-            function (User $user, string $password) {
-                // The reset link proves the email is theirs; anything issued while it was unverified may be a squatter's.
-                $wasUnverified = $user->email_verified_at === null;
-
-                $user->forceFill([
-                    'password'          => $password,
-                    'remember_token'    => Str::random(60),
-                    'email_verified_at' => $user->email_verified_at ?? now(),
-                ])->save();
-
-                $wasUnverified
-                    ? $user->tokens()->delete()
-                    : $user->tokens()->where('name', self::WEB_TOKEN)->delete();
-            }
-        );
-
-        if ($status === Password::PASSWORD_RESET) {
-            return response()->json(['success' => true, 'message' => 'Password reset successfully. Please sign in again.']);
+        try {
+            $passwords->reset($data['email'], $data['token'], $data['password'], $request->ip());
+        } catch (AuthFailure $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
         }
 
-        return response()->json(['success' => false, 'message' => __($status)], 422);
+        return response()->json(['success' => true, 'message' => 'Password reset successfully. Please sign in again.']);
     }
 
     public function user(Request $request): JsonResponse
     {
-        return response()->json(['success' => true, 'data' => ['user' => $this->userPayload($request->user())]]);
+        return response()->json(['success' => true, 'data' => ['user' => self::userPayload($request->user())]]);
     }
 
     public function logout(Request $request): JsonResponse
@@ -298,7 +217,7 @@ class AuthController extends BaseController
 
     public function logoutAll(Request $request): JsonResponse
     {
-        $request->user()->tokens()->where('name', self::WEB_TOKEN)->delete();
+        $request->user()->tokens()->whereIn('name', self::SESSION_TOKENS)->delete();
         return response()->json(['success' => true, 'message' => 'Logged out from all devices']);
     }
 
@@ -308,7 +227,7 @@ class AuthController extends BaseController
 
         $sessions = $request->user()
             ->tokens()
-            ->where('name', self::WEB_TOKEN)
+            ->whereIn('name', self::SESSION_TOKENS)
             ->orderByDesc('last_used_at')
             ->get(['id', 'last_used_at', 'expires_at', 'created_at'])
             ->map(fn ($token) => [
@@ -324,7 +243,7 @@ class AuthController extends BaseController
 
     public function revokeSession(Request $request, string $id): JsonResponse
     {
-        $deleted = $request->user()->tokens()->where('name', self::WEB_TOKEN)->where('id', $id)->delete();
+        $deleted = $request->user()->tokens()->whereIn('name', self::SESSION_TOKENS)->where('id', $id)->delete();
 
         if (!$deleted) {
             return response()->json(['success' => false, 'message' => 'Session not found.'], 404);
@@ -354,23 +273,8 @@ class AuthController extends BaseController
         return $token->plainTextToken;
     }
 
-    // Google has proven ownership of the email. An unverified local account with that email may have
-    // been registered by someone else to squat on it, so its password and sessions are discarded.
-    private function linkGoogleAccount(User $user, string $googleId, ?string $avatar): void
-    {
-        if ($user->email_verified_at === null) {
-            $user->tokens()->delete();
-            $user->forceFill(['email_verified_at' => now(), 'password' => null]);
-        }
-
-        $user->forceFill([
-            'google_id' => $googleId,
-            'image'     => $user->image ?: $avatar,
-            'provider'  => $user->provider && $user->password !== null ? $user->provider : 'google',
-        ])->save();
-    }
-
-    private function userPayload(User $user): array
+    // The account as every auth answer returns it (also the account API, App\Auth\AuthenticationHooks::userPayload).
+    public static function userPayload(User $user): array
     {
         return [
             'id'             => $user->id,
@@ -381,28 +285,17 @@ class AuthController extends BaseController
             'is_active'      => $user->is_active,
             'created_at'     => $user->created_at,
             'email_verified' => $user->email_verified_at !== null,
+            'phone'          => $user->phone,
+            'phone_verified' => $user->phone_verified_at !== null,
             'entitlements'   => app(EntitlementService::class)->entitlements($user),
         ];
     }
 
-    private function sendVerificationEmail(User $user): bool
-    {
-        try {
-            $user->notify(new VerifyEmail());
-
-            return true;
-        } catch (\Throwable $e) {
-            Log::error('Verification email failed', ['user_id' => $user->id, 'error' => $e->getMessage()]);
-
-            return false;
-        }
-    }
-
-    private function redirectToCallback(array $fragment): RedirectResponse
+    private function redirectToCallback(Request $request, GoogleOAuth $google, array $fragment): RedirectResponse
     {
         // The Google state is single-use.
         return redirect(self::frontendUrl() . '/auth/callback#' . http_build_query($fragment))
-            ->withoutCookie(self::GOOGLE_STATE_COOKIE, '/api/auth/google');
+            ->withCookie($google->forgetCookie($request));
     }
 
     private function redirectToVerifyPage(string $status): RedirectResponse
@@ -418,29 +311,5 @@ class AuthController extends BaseController
     private static function googleCodeKey(string $code): string
     {
         return 'google_login:' . hash('sha256', $code);
-    }
-
-    private static function passwordRules(): array
-    {
-        return [
-            PasswordRule::min(8)->uncompromised(),
-            // bcrypt ignores everything past 72 bytes; multibyte characters make bytes exceed characters.
-            function (string $attribute, mixed $value, \Closure $fail) {
-                if (is_string($value) && strlen($value) > 72) {
-                    $fail('The password must not be longer than 72 bytes.');
-                }
-            },
-        ];
-    }
-
-    private static function normalizeEmail(mixed $email): mixed
-    {
-        return is_string($email) ? Str::lower(trim($email)) : $email;
-    }
-
-    // Older rows may hold mixed-case emails, so lookups ignore case.
-    private static function findByEmail(string $email): ?User
-    {
-        return User::whereRaw('lower(email) = ?', [Str::lower($email)])->first();
     }
 }

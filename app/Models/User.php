@@ -10,11 +10,12 @@ use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\HasApiTokens;
-use App\Notifications\ResetPassword;
+use App\Authentication\HasAuthentication;
 
 class User extends Authenticatable
 {
     use HasApiTokens;
+    use HasAuthentication;
     use HasFactory;
     use Notifiable;
 
@@ -39,6 +40,7 @@ class User extends Authenticatable
 
     protected $casts = [
         'email_verified_at' => 'datetime',
+        'phone_verified_at' => 'datetime',
         'password'          => 'hashed',
         'is_active'         => 'boolean',
         'preferences'       => 'array',
@@ -83,13 +85,5 @@ class User extends Authenticatable
         $this->setRelation('subscription', $subscription);
 
         return $subscription;
-    }
-
-    /**
-     * Send the password reset notification.
-     */
-    public function sendPasswordResetNotification($token): void
-    {
-        $this->notify(new ResetPassword($token));
     }
 }

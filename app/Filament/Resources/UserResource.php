@@ -43,8 +43,9 @@ class UserResource extends Resource
 
     protected static ?string $recordTitleAttribute = 'name';
 
-    // Matches AuthController::WEB_TOKEN; MCP tokens (mcp:*) must never be revoked from here.
-    private const WEB_TOKEN = 'psx-web';
+    // Web and mobile session tokens (AuthController::WEB_TOKEN, AuthenticationHooks::MOBILE_TOKEN); MCP tokens
+    // (mcp:*) must never be revoked from here.
+    private const SESSION_TOKENS = ['psx-web', 'psx-mobile'];
 
     public static function canCreate(): bool
     {
@@ -98,7 +99,7 @@ class UserResource extends Resource
                         Placeholder::make('last_active')->label('Last active')
                             ->content(fn (?User $record) => ($last = $record?->tokens()->max('last_used_at')) ? Carbon::parse($last)->diffForHumans() : 'Never'),
                         Placeholder::make('web_sessions')->label('Web sessions')
-                            ->content(fn (?User $record) => $record?->tokens()->where('name', self::WEB_TOKEN)->where(fn ($q) => $q->whereNull('expires_at')->orWhere('expires_at', '>', now()))->count() ?? 0),
+                            ->content(fn (?User $record) => $record?->tokens()->whereIn('name', self::SESSION_TOKENS)->where(fn ($q) => $q->whereNull('expires_at')->orWhere('expires_at', '>', now()))->count() ?? 0),
                         Placeholder::make('mcp_connections')->label('AI (MCP) connections')
                             ->content(fn (?User $record) => $record?->tokens()->where('name', 'like', 'mcp:%')->count() ?? 0),
                         Placeholder::make('journal_entries')->label('Journal entries')
@@ -186,7 +187,7 @@ class UserResource extends Resource
             ->requiresConfirmation()
             ->modalDescription('Revokes every web session. AI (MCP) connections keep working.')
             ->action(function (User $record) {
-                $revoked = $record->tokens()->where('name', self::WEB_TOKEN)->delete();
+                $revoked = $record->tokens()->whereIn('name', self::SESSION_TOKENS)->delete();
                 Notification::make()->title("{$revoked} web ".str('session')->plural($revoked).' revoked')->success()->send();
             });
     }
@@ -204,7 +205,7 @@ class UserResource extends Resource
             ->action(function (User $record) {
                 $record->update(['is_active' => ! $record->is_active]);
                 if (! $record->is_active) {
-                    $record->tokens()->where('name', self::WEB_TOKEN)->delete();
+                    $record->tokens()->whereIn('name', self::SESSION_TOKENS)->delete();
                 }
                 Notification::make()->title($record->is_active ? 'User reactivated' : 'User suspended')->success()->send();
             })
