@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "3db0acda8869bdff1cdc7e024d7afd3c",
+    "content-hash": "4a872c67d4993a3da6ee4170213b3df3",
     "packages": [
         {
             "name": "anourvalar/eloquent-serialize",
@@ -3719,11 +3719,17 @@
         },
         {
             "name": "mansoor/laravel-shared",
-            "version": "dev-main",
+            "version": "v1.0.0",
+            "source": {
+                "type": "git",
+                "url": "git@github.com:muhammad-mansoor9/laravel-shared.git",
+                "reference": "8299cf1cb397127466ea7d3d038ab30c4aefb2d4"
+            },
             "dist": {
-                "type": "path",
-                "url": "../../shared/laravel-shared",
-                "reference": "74f999f654366b3cd758074a8100ff8be2ed7a62"
+                "type": "zip",
+                "url": "https://api.github.com/repos/muhammad-mansoor9/laravel-shared/zipball/8299cf1cb397127466ea7d3d038ab30c4aefb2d4",
+                "reference": "8299cf1cb397127466ea7d3d038ab30c4aefb2d4",
+                "shasum": ""
             },
             "require": {
                 "illuminate/auth": "^10.0|^11.0|^12.0|^13.0",
@@ -3757,9 +3763,7 @@
                 "proprietary"
             ],
             "description": "Shared Laravel modules: Authentication (email, phone, SMS codes, Google, recovery, mobile account API) and Paddle Billing.",
-            "transport-options": {
-                "relative": true
-            }
+            "time": "2026-11-28T18:59:34+00:00"
         },
         {
             "name": "masterminds/html5",
@@ -11036,9 +11040,7 @@
     ],
     "aliases": [],
     "minimum-stability": "stable",
-    "stability-flags": {
-        "mansoor/laravel-shared": 20
-    },
+    "stability-flags": {},
     "prefer-stable": true,
     "prefer-lowest": false,
     "platform": {

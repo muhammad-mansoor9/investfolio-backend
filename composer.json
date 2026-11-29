@@ -13,7 +13,7 @@
         "laravel/sanctum": "^3.2",
         "laravel/socialite": "*",
         "laravel/tinker": "^2.8",
-        "mansoor/laravel-shared": "*@dev",
+        "mansoor/laravel-shared": "1.0",
         "opcodesio/log-viewer": "^3.19"
     },
     "require-dev": {
@@ -80,8 +80,8 @@
     "prefer-stable": true,
     "repositories": {
         "shared": {
-            "type": "path",
-            "url": "../../shared/laravel-shared"
+            "type": "vcs",
+            "url": "git@github.com:muhammad-mansoor9/laravel-shared.git"
         }
     }
 }
